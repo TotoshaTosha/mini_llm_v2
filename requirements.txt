@@ -1,0 +1,20 @@
+# Core ML dependencies
+torch>=2.0.0
+torchvision>=0.15.0
+torchaudio>=2.0.0
+
+# Data handling
+pandas>=1.5.0
+numpy>=1.21.0
+scikit-learn>=1.2.0
+
+# Configuration and logging
+pyyaml>=6.0
+tqdm>=4.64.0
+matplotlib>=3.7.0
+
+# Experiment tracking (optional but recommended)
+wandb>=0.15.0
+
+# Utilities
+packaging>=23.0

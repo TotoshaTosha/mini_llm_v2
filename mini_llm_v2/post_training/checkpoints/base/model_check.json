@@ -1,0 +1,9 @@
+{
+  "fp16_load_ok": true,
+  "load_time_s": 7.8,
+  "chat_template_ok": true,
+  "generation_sample": "Hello.",
+  "generation_finite": true,
+  "vram_peak_gb": 0.939,
+  "nan_inf": "нет"
+}

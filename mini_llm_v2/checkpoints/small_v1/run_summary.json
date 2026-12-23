@@ -1,0 +1,15 @@
+{
+  "run": "small_v1",
+  "steps_done": 2020,
+  "params_total": 12587904,
+  "params_non_embedding": 9442176,
+  "vocab_size": 8192,
+  "seq_len": 256,
+  "batch_size": 32,
+  "best_val_loss": 2.333118862575955,
+  "val_ppl_at_best": 10.310047060587866,
+  "tokens_seen": 16547840,
+  "wall_time_s": 6.9,
+  "device": "cuda",
+  "metrics_csv": "E:\\ai_project\\mini_llm_v2\\checkpoints\\small_v1\\metrics.csv"
+}

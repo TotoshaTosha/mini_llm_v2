@@ -1,0 +1,12 @@
+# Генерация из checkpoint checkpoints/small_v1/checkpoint_best.pt (step 2000)
+# mode=sample temperature=0.8 top_k=50 max_new_tokens=120
+# prompt: 'One day, a little girl named Lily'
+
+--- sample 1 | 120 новых токенов за 2.65 c ---
+One day, a little girl named Lily decided to go out to the garden. She saw a big, pretty flower on the ground. She put the flower in her pocket. The flower was a big, fat flower. Lily was curious and wanted to find out what was on the flower. She walked into the garden and saw a big cat. The cat was barking and flying in the grass. "Hello, cat," Lily said. "Do you like my flower?" The cat shook its head. "Yes, we are pretty," the cat said. "Do you want to see how many flowers?" "Yes, please," the cat
+
+--- sample 2 | 120 новых токенов за 2.23 c ---
+One day, a little girl named Lily went to the zoo with her mom. The cows were big and strong, and Lily had a big bag. "Look, mom, a lion!" said Lily. "I will see a monkey!" But when they got to the lion, they saw that it was not the lion. A big lion was sitting on a tree. "Look, mom, a lion!" Lily said. "We can see it and catch it, but we need to find it back." "Can we catch the lion?" Tom asked. "Not at it, Lily. The lion is very rude and rude. I
+
+--- sample 3 | 120 новых токенов за 2.26 c ---
+One day, a little girl named Lily wanted to go and explore the world. She was so happy and excited because she had been on a special adventure. The next day, Lily walked to a nearby forest to find her mom. She saw a big, dirty lake. Lily wanted to go to the lake and see what was on the top. She asked her mom, "Can I climb the lake?" Mom replied, "Of course, Lily. I will stay here and try to get a closer look." Lily went closer to the lake, but she couldn't find a way out. She looked down and saw a big, mean old

@@ -1,0 +1,12 @@
+# Архитектура трансформера (stage 1: маленькая модель для проверки пайплайна)
+# vocab_size будет автоматически заменён на фактический размер обученного токенизатора
+vocab_size: 8192
+d_model: 384
+n_layers: 6
+n_heads: 6          # query heads
+n_kv_heads: 2       # key/value heads (GQA), n_heads % n_kv_heads == 0
+max_seq_len: 256
+ffn_mult: 2.6666666666666665   # ~8/3 * d_model, округляется к multiple_of (LLaMA-стиль SwiGLU)
+multiple_of: 64
+dropout: 0.0
+tie_embeddings: true

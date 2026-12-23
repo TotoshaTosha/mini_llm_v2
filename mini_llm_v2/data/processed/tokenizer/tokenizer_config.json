@@ -1,0 +1,15 @@
+{
+  "vocab_size": 8192,
+  "special_tokens": [
+    "<PAD>",
+    "<BOS>",
+    "<EOS>",
+    "<UNK>"
+  ],
+  "pad_token": "<PAD>",
+  "bos_token": "<BOS>",
+  "eos_token": "<EOS>",
+  "unk_token": "<UNK>",
+  "model": "BPE",
+  "pre_tokenizer": "ByteLevel"
+}

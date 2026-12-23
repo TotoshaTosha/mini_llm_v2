@@ -1,0 +1,37 @@
+{
+  "raw": {
+    "file": "data\\raw\\TinyStories-train.first160MB.txt",
+    "bytes": 160000000,
+    "blocks_split": 175406
+  },
+  "filters": {
+    "empty_removed": 39,
+    "short_removed(min_chars=200,min_words=30)": 0,
+    "control_chars_removed": 0,
+    "exact_duplicates_removed": 2200,
+    "stories_final": 173167
+  },
+  "split": {
+    "method": "shuffle(seed=1234) + история целиком в train или val (без утечки), дедуп ДО split",
+    "val_frac": 0.01,
+    "train_stories": 171435,
+    "val_stories": 1732,
+    "train_chars": 153519283,
+    "val_chars": 1550329,
+    "train_lines_written": 171435,
+    "val_lines_written": 1732
+  },
+  "text": {
+    "unique_words_lowercased": 89323,
+    "total_words": 30549022,
+    "story_len_chars_deciles": {
+      "p0": 205,
+      "p10": 581,
+      "p25": 669,
+      "p50": 784,
+      "p75": 956,
+      "p90": 1383,
+      "p100": 5495
+    }
+  }
+}

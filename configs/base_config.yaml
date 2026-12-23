@@ -1,0 +1,56 @@
+# Базовая конфигурация проекта mini-LLM
+# Все параметры можно изменять здесь или в отдельных config_*.yaml
+
+project_name: "mini-llm"
+version: 1.0
+
+# Параметры токенизатора
+tokenizer:
+  name: "simple_vocab"  # Простой словарь для начала (без BPE/WordPiece)
+  vocab_size: 1000     # Размер словаря
+  max_sequence_length: 512  # Максимальная длина последовательности
+  pad_token: "<PAD>"
+  bos_token: "<BOS>"
+  eos_token: "<EOS>"
+  unk_token: "<UNK>"
+
+# Параметры модели (placeholder - модель пока не реализована)
+model:
+  name: "simple_llm"  # Простая архитектура для начала
+  embedding_dim: 128  # Размерность эмбеддингов
+  num_layers: 2       # Количество слоев
+  hidden_dim: 256     # Размерность скрытого слоя
+
+# Параметры обучения
+training:
+  batch_size: 32
+  learning_rate: 1e-4
+  weight_decay: 0.01
+  num_epochs: 10
+  gradient_accumulation_steps: 1
+  max_grad_norm: 1.0
+
+# Даты и токенизация
+data_pipeline:
+  train_file: "data/train.txt"
+  val_file: "data/val.txt"
+  test_file: "data/test.txt"
+  preprocessing:
+    lower_case: true
+    remove_special_chars: false
+  tokenize:
+    method: "simple_vocab"  # Простое сопоставление word -> index
+
+# Эксперименты и логи
+experiment:
+  save_checkpoints: true
+  checkpoint_interval_epochs: [1, 5, -1]  # [-1 = финал], или [2, 5] каждые 2 и 5 эпох
+  log_dir: "logs"
+  config_save_path: "checkpoints/config.yaml"
+
+# Эвалуация
+evaluation:
+  metrics:
+    - perplexity
+    - loss
+  eval_interval_epochs: 1

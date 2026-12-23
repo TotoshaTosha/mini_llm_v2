@@ -1,0 +1,11 @@
+# Scaling-эксперимент: Large (~25-30M, фактический подсчёт: 26,747,392)
+vocab_size: 8192
+d_model: 512
+n_layers: 8
+n_heads: 8
+n_kv_heads: 2
+max_seq_len: 256
+ffn_mult: 2.6666666666666665
+multiple_of: 64
+dropout: 0.0
+tie_embeddings: true

@@ -1,0 +1,28 @@
+{
+  "vocab_size": 8192,
+  "special_tokens_ids": {
+    "<PAD>": 0,
+    "<BOS>": 1,
+    "<EOS>": 2,
+    "<UNK>": 3
+  },
+  "trained_on": "data\\processed\\train.txt",
+  "train": {
+    "stories": 171435,
+    "tokens": 36526331,
+    "unk_tokens": 0,
+    "unk_rate": 0.0,
+    "chars_per_token": 4.202975738242092
+  },
+  "val": {
+    "stories": 1732,
+    "tokens": 368780,
+    "unk_tokens": 0
+  },
+  "checks": {
+    "round_trip_exact": "30/30",
+    "unicode_round_trip": true,
+    "unk_in_unicode_test": false
+  },
+  "note": "UNK не должен встречаться: ByteLevel BPE покрывает все 256 байтов"
+}

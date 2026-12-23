@@ -1,0 +1,15 @@
+{
+  "run": "scaling_large",
+  "steps_done": 2000,
+  "params_total": 26747392,
+  "params_non_embedding": 22553088,
+  "vocab_size": 8192,
+  "seq_len": 256,
+  "batch_size": 32,
+  "best_val_loss": 2.1981036239200167,
+  "val_ppl_at_best": 9.007914897526323,
+  "tokens_seen": 16384000,
+  "wall_time_s": 718.3,
+  "device": "cuda",
+  "metrics_csv": "E:\\ai_project\\mini_llm_v2\\checkpoints\\scaling_large\\metrics.csv"
+}

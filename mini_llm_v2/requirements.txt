@@ -1,0 +1,6 @@
+# mini_llm_v2 — зависимости
+# torch установлен отдельно (в окружении уже есть 2.6.0+cu124)
+tokenizers>=0.20,<1.0   # 1.0.0 убрал trainers (обучение BPE) из Python API
+numpy
+pyyaml
+tqdm

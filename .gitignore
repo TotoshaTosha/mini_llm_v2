@@ -1,0 +1,18 @@
+# окружения и кэши
+.venv/
+mini_llm_v2/post_training/.venv/
+ai_project/.hf_cache/
+__pycache__/
+*.pyc
+
+# большие бинарники (восстанавливаются из логов/скриптов)
+checkpoints/**/*.pt
+mini_llm_v2/checkpoints/**/*.pt
+mini_llm_v2/data/processed/*.npy
+mini_llm_v2/data/raw/TinyStories*.txt
+mini_llm_v2/backups/
+literature/*.pdf
+
+# temp
+/tmp/
+*.log
