@@ -13,6 +13,13 @@ mini_llm_v2/data/raw/TinyStories*.txt
 mini_llm_v2/backups/
 literature/*.pdf
 
+# post-training: веса/адаптеры/чекпоинты остаются на диске, в git — только
+# уже закоммиченные метаданные checkpoints/base/*.json
+mini_llm_v2/post_training/checkpoints/*
+!mini_llm_v2/post_training/checkpoints/base/
+mini_llm_v2/post_training/checkpoints/base/*
+!mini_llm_v2/post_training/checkpoints/base/*.json
+
 # temp
 /tmp/
 *.log
