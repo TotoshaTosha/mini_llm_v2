@@ -189,6 +189,7 @@ def main():
     t_cfg = dict(cfg["training"])
     if args.max_steps is not None:
         t_cfg["max_steps"] = args.max_steps
+    cfg["training"] = dict(t_cfg)
     seed = cfg["run"]["seed"]
 
     if rank == 0:
@@ -263,11 +264,13 @@ def main():
     if val_n < world * per_gpu_bs:
         raise RuntimeError(f"Validation: val_n={val_n} меньше одного batch по rank")
     # все rank получают ровно val_n/world окон, без пересечений и без pad:
-    eval_batches_per_rank = val_per_rank_total // per_gpu_bs
-    if eval_batches_per_rank * per_gpu_bs * world != val_n:
+    eval_batches_per_rank = math.ceil(val_per_rank_total / per_gpu_bs)
+    if eval_batches_per_rank != t_cfg["eval_max_batches"]:
         raise RuntimeError(
-            f"Validation: {eval_batches_per_rank} батчей/rank x {per_gpu_bs} x {world} "
-            f"!= val_n={val_n} — хвостовые окна терялись бы; изменить конфиг")
+            f"Validation: требуется {eval_batches_per_rank} батчей/rank "
+            f"для полного покрытия {val_n} окон, "
+            f"но eval_max_batches={t_cfg['eval_max_batches']}"
+        )
     # eval-бюджет протокола: 64 x 32 = 2048 ПОЗИЦИЙ > 1440 окон val — покрывается
     # весь val (как в src/train.py: его evaluate() идёт по всему val_loader, а не
     # до бюджета). Если бы бюджет был МЕНЬШЕ val — это изменение протокола:
@@ -317,6 +320,19 @@ def main():
         opt.load_state_dict(ckpt["optimizer"])
         sched.load_state_dict(ckpt["scheduler"])
         start_step = int(ckpt["step"])
+        current_factor = lr_factor(start_step, t_cfg)
+
+        for group, base_lr in zip(opt.param_groups, sched.base_lrs):
+            group["lr"] = base_lr * current_factor
+
+        sched._last_lr = [group["lr"] for group in opt.param_groups]
+
+        if rank == 0:
+            print(
+                f"[resume] LR пересчитан под max_steps={t_cfg['max_steps']}: "
+                f"{sched.get_last_lr()[0]:.8e}",
+                flush=True
+            )
         best_val = float(ckpt.get("best_val_loss", float("inf")))
         meta = ckpt.get("ddp_meta", {})
         start_epoch = int(meta.get("epoch", 0))

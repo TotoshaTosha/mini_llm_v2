@@ -1,0 +1,24 @@
+# Русскоязычный Habr-эксперимент на архитектуре XLarge 60M
+
+run:
+  name: habr_ru_xlarge_60m
+  seed: 1234
+
+model_file: configs/scaling_model_xlarge_60m.yaml
+tokenizer_dir: data/processed/habr_ru/tokenizer
+train_ids: data/processed/habr_ru/train_ids.npy
+val_ids: data/processed/habr_ru/val_ids.npy
+
+training:
+  batch_size: 32
+  seq_len: 256
+  max_steps: 2000
+  learning_rate: 3.0e-4
+  min_lr_frac: 0.1
+  warmup_steps: 100
+  weight_decay: 0.1
+  grad_clip: 1.0
+  eval_every: 200
+  eval_max_batches: 2169
+  log_every: 20
+  save_every: 500
