@@ -1,27 +1,38 @@
-"""DDP-обёртка для scaling-прогона 60M на Kaggle (2x T4).
+"""DDP-обёртка для scaling-прогона 60M на Kaggle (2x T4) — v2, аудит 25.12.
 
-Проверка корректности DDP-пути (п. 5.4 задания):
-  - деление батча: per-GPU batch 16 x 2 GPU = эффективный 32 (протокол сохранён);
-  - DistributedSampler разный shuffle между rank'ами, градиенты синхронизируются
-    all-reduce (среднее по rank'ам = градиент эффективного batch 32);
-  - один шаг: loss конечен, grad_norm конечен, checkpoint сохраняется на rank 0;
-  - checkpoint-формат совпадает с src/train.py (model/optimizer/scheduler/step/
-    model_config/train_config/tokenizer_dir/rng) — совместимость resume.
+Соответствие src/train.py и scaling-протоколу (протокол не менялся):
+  - эффективный batch 32: per-GPU 16 x 2 GPU; DDP all-reduce усредняет градиенты
+    rank'ов -> градиент одного шага эквивалентен batch 32;
+  - те же данные (train_ids/val_ids.npy), токенизатор, LR-расписание (warmup+cosine),
+    weight-decay группы, grad_clip, eval-протокол: eval каждые eval_every шагов на
+    val_ids, eval_max_batches x 32 ОКОН на прогон (как в src/train.py);
+  - checkpoint-формат: тот же набор полей (model/optimizer/scheduler/step/
+    best_val_loss/model_config asdict/train_config/tokenizer_dir/rng) — загружается
+    src/train.py --resume; модель DDP сохраняется через module.state_dict().
 
-Запуск (в Kaggle Notebook):
-    !torchrun --standalone --nproc_per_node=2 post_training/kaggle/train_ddp.py \
-        --config configs/scaling_xlarge_60m.yaml --max-steps 20
+Отличия от src/train.py (задокументированы, влияние на сопоставимость):
+  - порядок батчей: DistributedSampler(seed=1234) вместо DataLoader(shuffle=True);
+    траектория обучения статистически эквивалентна, но не побитово совпадает;
+  - dropout-маски различаются между rank (DDP не синхронизирует RNG);
+    ожидаемое влияние на val loss — в пределах шума серии;
+  - torch.manual_seed(seed) один на всех rank (init модели идентичен протоколу).
 
-Локальный однопроцессный smoke (1 GPU, world_size=1):
-    torchrun --standalone --nproc_per_node=1 post_training/kaggle/train_ddp.py --config ... --max-steps 20
+Windows/локальный тест: NCCL в этой сборке torch отсутствует и TCP-torchrun
+блокируется firewall'ом; для локальных тестов world=1 задаётся
+DDP_LOCAL_INIT_FILE=<путь> — тогда init через file-store (см. setup_distributed).
+На Kaggle Linux эти ветки не используются: torchrun + nccl.
+
+Запуск (Kaggle):
+    torchrun --standalone --nproc_per_node=2 post_training/kaggle/train_ddp.py \
+        --config configs/scaling_xlarge_60m.yaml [--max-steps N] [--resume]
 """
 import argparse
-
-import itertools
+import json
 import math
 import os
 import sys
 import time
+from dataclasses import asdict
 from pathlib import Path
 
 import numpy as np
@@ -42,26 +53,42 @@ from src.model import ModelConfig, TransformerLM  # noqa: E402
 def setup_distributed():
     """init_process_group от env-переменных torchrun; fallback на одиночный режим.
 
-    Бэкенд: nccl на Linux (Kaggle 2xT4); на Windows nccl недоступен в этой сборке
-    torch (is_nccl_available()==False) — fallback на gloo (достаточно для smoke).
+    Порядок: torch.cuda.set_device(local_rank) ДО init_process_group — требование
+    NCCL (иначе операции могут привязаться к device 0 на всех rank).
+    Бэкенд: nccl на Linux; gloo-fallback (локальная Windows-сборка без NCCL).
+    DDP_LOCAL_INIT_FILE: file-store init для локальных тестов world=1 на Windows
+    (torchrun-TCP там блокируется firewall'ом); на Kaggle не задавать.
     """
-    if "RANK" in os.environ and int(os.environ.get("WORLD_SIZE", "1")) > 1:
-        backend = "nccl" if (torch.cuda.is_available() and torch.distributed.is_nccl_available()) else "gloo"
+    in_torchrun = "RANK" in os.environ and int(os.environ.get("WORLD_SIZE", "1")) > 1
+    local_file_init = os.environ.get("DDP_LOCAL_INIT_FILE")
+    if not in_torchrun and not local_file_init:
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        return 0, 0, 1, device, False
+
+    if torch.cuda.is_available():
+        local_rank = int(os.environ.get("LOCAL_RANK", 0))
+        torch.cuda.set_device(local_rank)          # ДО init_process_group (NCCL)
+        device = torch.device("cuda", local_rank)
+    else:
+        local_rank, device = 0, torch.device("cpu")
+
+    backend = "nccl" if (device.type == "cuda" and torch.distributed.is_nccl_available()) else "gloo"
+    if local_file_init and not in_torchrun:
+        init_file = Path(local_file_init)
+        if init_file.exists():
+            init_file.unlink()
+        dist.init_process_group(backend=backend, init_method=f"file://{init_file}",
+                                rank=0, world_size=1)
+    else:
         dist.init_process_group(backend=backend)
-        rank = dist.get_rank()
-        local_rank = int(os.environ["LOCAL_RANK"])
-        world = dist.get_world_size()
-        if torch.cuda.is_available():
-            torch.cuda.set_device(local_rank)
-            device = torch.device("cuda", local_rank)
-        else:
-            device = torch.device("cpu")
-        return rank, local_rank, world, device, True
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    return 0, 0, 1, device, False
+
+    rank = dist.get_rank()
+    world = dist.get_world_size()
+    return rank, local_rank, world, device, True
 
 
 def lr_factor(step, t_cfg):
+    """Идентично src/train.py (warmup + cosine, min_lr_frac)."""
     warmup = t_cfg["warmup_steps"]
     total = t_cfg["max_steps"]
     if step < warmup:
@@ -71,11 +98,85 @@ def lr_factor(step, t_cfg):
     return min_frac + (1.0 - min_frac) * 0.5 * (1.0 + math.cos(math.pi * progress))
 
 
+class CsvLogger:
+    """Тот же формат CSV, что в src/train.py: step,split,loss,ppl,lr,grad_norm,tokens_seen,elapsed_s."""
+
+    def __init__(self, path: Path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        is_new = not path.exists()
+        self._f = open(path, "a", newline="", encoding="utf-8")
+        import csv
+        self._w = csv.writer(self._f)
+        if is_new:
+            self._w.writerow(["step", "split", "loss", "ppl", "lr", "grad_norm",
+                              "tokens_seen", "elapsed_s"])
+            self._f.flush()
+
+    def log(self, row):
+        self._w.writerow(row)
+        self._f.flush()
+
+    def close(self):
+        self._f.close()
+
+
+def evaluate(model, val_loader, device, max_batches, distributed):
+    """Val loss на том же split и в том же объёме окон, что src/train.py.
+
+    DistributedSampler(shuffle=False) делит val между rank БЕЗ пересечений;
+    сумма (loss * batch) и счётчик окон all-reduce'ятся — двойного учёта нет.
+    Общее число оценённых окон = max_batches_global * global_batch (как в src).
+    """
+    was_training = model.training
+    model.eval()
+    loss_sum = torch.zeros(1, dtype=torch.float64, device=device)
+    n_tok = torch.zeros(1, dtype=torch.float64, device=device)
+    with torch.no_grad():
+        for i, (x, y) in enumerate(val_loader):
+            if i >= max_batches:
+                break
+            x, y = x.to(device, non_blocking=True), y.to(device, non_blocking=True)
+            _, loss = model(x, y)
+            loss_sum += loss.detach().double() * x.size(0)
+            n_tok += x.size(0)
+    if distributed:
+        dist.all_reduce(loss_sum)
+        dist.all_reduce(n_tok)
+    if was_training:
+        model.train()
+    if n_tok.item() == 0:
+        raise RuntimeError("validation loader пуст — проверить val_ids и eval-бюджет")
+    mean = (loss_sum / n_tok).item()
+    return mean, math.exp(mean)
+
+
+def save_checkpoint(path, model_ref, opt, sched, step, best_val, model_cfg, train_cfg,
+                    tokenizer_dir, epoch, world, distributed, seed=None):
+    """Формат совместим с src/train.py (те же ключи; model_config через asdict)."""
+    rng = {"torch": torch.get_rng_state()}
+    if torch.cuda.is_available():
+        rng["cuda"] = torch.cuda.get_rng_state_all()
+    torch.save({
+        "model": model_ref.module.state_dict() if distributed else model_ref.state_dict(),
+        "optimizer": opt.state_dict(),
+        "scheduler": sched.state_dict(),
+        "step": step,
+        "best_val_loss": best_val,
+        "model_config": asdict(model_cfg),
+        "train_config": train_cfg,
+        "tokenizer_dir": str(tokenizer_dir),
+        "rng": rng,
+        "ddp_meta": {"world_size": world, "epoch": epoch, "sampler_seed": seed},
+    }, path)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default="configs/scaling_xlarge_60m.yaml")
     ap.add_argument("--max-steps", type=int, default=None)
     ap.add_argument("--out", default=None)
+    ap.add_argument("--resume", action="store_true",
+                    help="продолжить из out_dir/checkpoint.pt (шаг/optimizer/scheduler/RNG)")
     args = ap.parse_args()
 
     rank, local_rank, world, device, distributed = setup_distributed()
@@ -84,27 +185,55 @@ def main():
     t_cfg = dict(cfg["training"])
     if args.max_steps is not None:
         t_cfg["max_steps"] = args.max_steps
+    seed = cfg["run"]["seed"]
 
     if rank == 0:
-        print(f"device: {device} | world_size: {world} | distributed: {distributed}", flush=True)
+        print(f"device: {device} | world_size: {world} | backend: "
+              f"{dist.get_backend() if distributed else 'none (single-process)'}", flush=True)
 
-    torch.manual_seed(cfg["run"]["seed"] + rank)   # разные rank'ы видят разные данные
+    # один seed на всех rank: init модели идентичен протоколу и rank'ам;
+    # порядок данных задаёт DistributedSampler(seed), не global RNG
+    torch.manual_seed(seed)
+    np.random.seed(seed)
 
     from src.tokenizer import load_tokenizer
     tok, _ = load_tokenizer(ROOT / cfg["tokenizer_dir"])
     if tok.get_vocab_size() != model_yaml["vocab_size"]:
+        if rank == 0:
+            print(f"[info] vocab_size {model_yaml['vocab_size']} -> {tok.get_vocab_size()}")
         model_yaml["vocab_size"] = tok.get_vocab_size()
 
     model_cfg = ModelConfig(**model_yaml)
     train_ds = PackedTokenDataset(ROOT / cfg["train_ids"], t_cfg["seq_len"])
+    val_ds = PackedTokenDataset(ROOT / cfg["val_ids"], t_cfg["seq_len"])
     per_gpu_bs = t_cfg["batch_size"] // world
+    if t_cfg["batch_size"] % world != 0:
+        raise RuntimeError(f"batch_size {t_cfg['batch_size']} не делится на world_size {world}")
     if rank == 0:
-        print(f"per-GPU batch: {per_gpu_bs} x {world} GPU = эффективный {t_cfg['batch_size']} (протокол сохранён)", flush=True)
+        print(f"окна: train {len(train_ds):,} | val {len(val_ds):,} (seq_len={t_cfg['seq_len']})")
+        print(f"per-GPU batch {per_gpu_bs} x {world} GPU = эффективный {t_cfg['batch_size']} (протокол)", flush=True)
 
+    # train: DistributedSampler, set_epoch() перед каждой эпохой (shuffle меняется,
+    # rank'и получают непересекающиеся части)
     sampler = DistributedSampler(train_ds, num_replicas=world, rank=rank, shuffle=True,
-                                 drop_last=True, seed=cfg["run"]["seed"]) if distributed else None
+                                 drop_last=True, seed=seed) if distributed else None
     loader = DataLoader(train_ds, batch_size=per_gpu_bs, shuffle=(sampler is None),
-                        sampler=sampler, drop_last=True, num_workers=2, pin_memory=True)
+                        sampler=sampler, drop_last=True, num_workers=2,
+                        pin_memory=(device.type == "cuda"), persistent_workers=False)
+
+    # val: shuffle=False, drop_last=False; бюджет окон как в src/train.py:
+    # eval_max_batches x global_batch окон суммарно по всем rank
+    val_sampler = DistributedSampler(val_ds, num_replicas=world, rank=rank, shuffle=False,
+                                     drop_last=False) if distributed else None
+    val_loader = DataLoader(val_ds, batch_size=per_gpu_bs, shuffle=False,
+                            sampler=val_sampler, drop_last=False, num_workers=2,
+                            pin_memory=(device.type == "cuda"))
+    eval_batches_per_rank = math.ceil(t_cfg["eval_max_batches"] * t_cfg["batch_size"]
+                                      / (world * per_gpu_bs))
+    if rank == 0:
+        print(f"eval: {eval_batches_per_rank} батчей/rank ({world} rank) x {per_gpu_bs} = "
+              f"{eval_batches_per_rank * world * per_gpu_bs} окон = "
+              f"{t_cfg['eval_max_batches']} x {t_cfg['batch_size']} (протокол src/train.py)", flush=True)
 
     model = TransformerLM(model_cfg).to(device)
     ddp_model = DDP(model, device_ids=[local_rank] if distributed else None) if distributed else model
@@ -122,84 +251,140 @@ def main():
     out_dir = Path(args.out) if args.out else ROOT / "checkpoints" / f"{cfg['run']['name']}_ddp"
     if rank == 0:
         out_dir.mkdir(parents=True, exist_ok=True)
+    logger = CsvLogger(out_dir / "metrics.csv") if rank == 0 else None
+    ckpt_path = out_dir / "checkpoint.pt"
+    best_path = out_dir / "checkpoint_best.pt"
+
+    start_step, best_val, start_epoch = 0, float("inf"), 0
+    if args.resume:
+        if not ckpt_path.exists():
+            raise FileNotFoundError(f"resume: не найден {ckpt_path}")
+        ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=True)
+        model.load_state_dict(ckpt["model"])           # ключи без 'module.' — совместимо
+        opt.load_state_dict(ckpt["optimizer"])
+        sched.load_state_dict(ckpt["scheduler"])
+        start_step = int(ckpt["step"])
+        best_val = float(ckpt.get("best_val_loss", float("inf")))
+        start_epoch = int(ckpt.get("ddp_meta", {}).get("epoch", 0))
+        torch.set_rng_state(ckpt["rng"]["torch"])
+        if device.type == "cuda" and "cuda" in ckpt.get("rng", {}):
+            torch.cuda.set_rng_state_all(ckpt["rng"]["cuda"])
+        if rank == 0:
+            print(f"[resume] с шага {start_step}, эпоха {start_epoch}, best_val={best_val:.4f}", flush=True)
+    if distributed:
+        dist.barrier()   # все rank должны завершить resume до начала обучения
+
+    tokens_per_step = t_cfg["batch_size"] * t_cfg["seq_len"]
+    t0 = time.perf_counter()
+    if rank == 0:
+        torch.cuda.reset_peak_memory_stats()
+
+    def do_eval(step):
+        nonlocal best_val
+        vloss, vppl = evaluate(model, val_loader, device, eval_batches_per_rank, distributed)
+        if rank == 0:
+            logger.log([step, "val", f"{vloss:.6f}", f"{vppl:.4f}",
+                        f"{sched.get_last_lr()[0]:.3e}", "", step * tokens_per_step,
+                        f"{time.perf_counter() - t0:.1f}"])
+            print(f"  [eval] step {step} | val loss {vloss:.4f} | val ppl {vppl:.2f}", flush=True)
+            if vloss < best_val:
+                best_val = vloss
+                save_checkpoint(best_path, ddp_model, opt, sched, step, best_val, model_cfg,
+                                cfg, ROOT / cfg["tokenizer_dir"], start_epoch, world, distributed, seed)
+                print(f"  [ckpt] лучший сохранён: {best_path.name}", flush=True)
+        if distributed:
+            dist.barrier()   # best_val синхронен между rank перед следующим шагом
+        return vloss
 
     model.train()
-    tokens_per_step = t_cfg["batch_size"] * t_cfg["seq_len"]
     loss_sum, n = 0.0, 0
-    t0 = time.perf_counter()
-    torch.cuda.reset_peak_memory_stats()
+    step_times, last_t = [], time.perf_counter()
+    grad_norm_last = None
+    epoch = start_epoch
+    step = start_step
+    eval_done_at = start_step if start_step > 0 else None
 
-    def save_ckpt(step, best_val=float("inf")):
-        if rank != 0:
-            return
-        torch.save({
-            "model": model.module.state_dict() if distributed else model.state_dict(),
-            "optimizer": opt.state_dict(),
-            "scheduler": sched.state_dict(),
-            "step": step,
-            "best_val_loss": best_val,
-            "model_config": model_cfg.__dict__,
-            "train_config": t_cfg,
-            "tokenizer_dir": str(ROOT / cfg["tokenizer_dir"]),
-            "rng": {"torch": torch.get_rng_state()},
-        }, out_dir / "checkpoint.pt")
-        if rank == 0:
-            print(f"  [ckpt] сохранён шаг {step}", flush=True)
+    while step < t_cfg["max_steps"]:
+        if sampler is not None:
+            sampler.set_epoch(epoch)          # корректная смена shuffle между эпохами
+        for x, y in loader:
+            step += 1
+            if step > t_cfg["max_steps"]:
+                break
+            x, y = x.to(device, non_blocking=True), y.to(device, non_blocking=True)
+            _, loss = ddp_model(x, y)
+            if not torch.isfinite(loss):
+                raise RuntimeError(f"loss NaN/Inf на шаге {step} (rank {rank})")
+            opt.zero_grad(set_to_none=True)
+            loss.backward()
+            gn = torch.nn.utils.clip_grad_norm_(model.parameters(), t_cfg["grad_clip"])
+            if not torch.isfinite(gn):
+                raise RuntimeError(f"grad norm NaN/Inf на шаге {step} (rank {rank})")
+            opt.step()
+            sched.step()
 
-    infinite = itertools.chain.from_iterable(itertools.repeat(loader))
-    grad_norm_last, last_t, step_times = None, t0, []
-    for step_from_zero, (x, y) in enumerate(infinite):
-        step = step_from_zero + 1
-        if step > t_cfg["max_steps"]:
-            break
-        x, y = x.to(device, non_blocking=True), y.to(device, non_blocking=True)
-        _, loss = ddp_model(x, y)
-        if not torch.isfinite(loss):
-            raise RuntimeError(f"loss NaN/Inf на шаге {step} (rank {rank})")
-        opt.zero_grad(set_to_none=True)
-        loss.backward()
-        gn = torch.nn.utils.clip_grad_norm_(model.parameters(), t_cfg["grad_clip"])
-        if not torch.isfinite(gn):
-            raise RuntimeError(f"grad norm NaN/Inf на шаге {step} (rank {rank})")
-        opt.step()
-        sched.step()
-        loss_sum += loss.item(); n += 1
-        grad_norm_last = gn
-        now = time.perf_counter()
-        step_times.append(now - last_t); last_t = now
+            loss_sum += loss.item(); n += 1
+            grad_norm_last = gn
+            now = time.perf_counter()
+            step_times.append(now - last_t); last_t = now
 
-        if step % t_cfg["log_every"] == 0 and rank == 0:
-            avg = loss_sum / n
-            print(f"step {step:5d} | loss {avg:.4f} | lr {sched.get_last_lr()[0]:.2e} | "
-                  f"{now - t0:.0f}s | {sum(step_times)/len(step_times):.2f} с/шаг", flush=True)
+            if rank == 0 and step % t_cfg["log_every"] == 0:
+                avg = loss_sum / n
+                logger.log([step, "train", f"{avg:.6f}", f"{math.exp(avg):.4f}",
+                            f"{sched.get_last_lr()[0]:.3e}", f"{float(gn):.4f}",
+                            step * tokens_per_step, f"{now - t0:.1f}"])
+                print(f"step {step:5d} | loss {avg:.4f} | lr {sched.get_last_lr()[0]:.2e} | "
+                      f"{now - t0:.0f}s | {sum(step_times)/len(step_times):.2f} с/шаг", flush=True)
 
-        if step % t_cfg["save_every"] == 0:
-            save_ckpt(step)
+            if step % t_cfg["save_every"] == 0 and rank == 0:
+                save_checkpoint(ckpt_path, ddp_model, opt, sched, step, best_val, model_cfg,
+                                cfg, ROOT / cfg["tokenizer_dir"], epoch, world, distributed, seed)
+            if step % t_cfg["eval_every"] == 0:
+                do_eval(step)
+                eval_done_at = step
+            if step >= t_cfg["max_steps"]:
+                break
+        epoch += 1
 
-        if step >= t_cfg["max_steps"]:
-            break
-
+    # финальный eval, если на последнем шаге не было (как в src/train.py)
+    if eval_done_at != step:
+        do_eval(step)
     if distributed:
-        dist.barrier()   # rank 0 не сохранит до завершения остальных
-    save_ckpt(step)
+        dist.barrier()
+    if rank == 0:
+        save_checkpoint(ckpt_path, ddp_model, opt, sched, step, best_val, model_cfg,
+                        cfg, ROOT / cfg["tokenizer_dir"], epoch, world, distributed, seed)
 
     if rank == 0:
         dt = time.perf_counter() - t0
         vram = torch.cuda.max_memory_allocated() / 2**30
+        # последний val из CSV/кэша: берём из лучшего известного
         summary = {
             "steps_done": step, "world_size": world, "per_gpu_batch": per_gpu_bs,
-            "loss_mean_last_log": loss_sum / n, "grad_norm_last": float(grad_norm_last),
-            "wall_s": round(dt, 1), "s_per_step": round(sum(step_times) / max(len(step_times), 1), 2),
-            "vram_peak_gb": round(vram, 3), "loss_finite": True, "grads_finite": True,
+            "effective_batch": per_gpu_bs * world,
+            "train_loss_mean_last_log": loss_sum / n,
+            "grad_norm_last": float(grad_norm_last) if grad_norm_last is not None else None,
+            "best_val_loss": best_val if math.isfinite(best_val) else None,
+            "val_ppl_at_best": math.exp(best_val) if math.isfinite(best_val) else None,
+            "eval_batches_per_rank": eval_batches_per_rank,
+            "epoch": epoch,
+            "sampler_seed": seed,
+            "wall_s": round(dt, 1),
+            "s_per_step": round(sum(step_times) / max(len(step_times), 1), 2),
+            "vram_peak_gb": round(vram, 3),
+            "loss_finite": True, "grads_finite": True,
+            "max_steps_config": t_cfg["max_steps"],
+            "seed": seed,
         }
         (out_dir / "ddp_summary.json").write_text(
             json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
         print("SUMMARY:", json.dumps(summary), flush=True)
+    if logger is not None:
+        logger.close()
 
     if distributed:
         dist.destroy_process_group()
 
 
 if __name__ == "__main__":
-    import json
     main()
