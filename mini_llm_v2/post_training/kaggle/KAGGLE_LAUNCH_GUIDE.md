@@ -149,7 +149,7 @@ Internet.
 | 1 | Шаг 1: код проекта | git clone (или unzip) + проверка токен-утечки | `cwd: /kaggle/working/mini_llm_v2`, «токен в .git/config: НЕТ» |
 | 2 | Шаг 2: зависимости | pip, torch, nccl, CUDA (без данных) | `nccl доступен: True`, `CUDA OK` |
 | 3 | Шаг 3: GPU | count, имена, VRAM | `GPU 0/1: Tesla T4 ...` |
-| 4 | Шаг 4: данные | найти датасет, копировать, проверить форматы | `train_ids: shape=(...), dtype=int32`, `Данные скопированы и проверены` |
+| 4 | Шаг 4: данные | найти датасет, копировать, проверить форматы | `train_ids: shape=(...), dtype=int32`, `tokenizer vocab_size: 8192 (протокол: 8192) OK`, `Данные скопированы и проверены` (vocab != 8192 останавливает запуск — чужой токенизатор) |
 | 5 | Шаг 5: smoke | torchrun, 6 шагов | строки `step 1..6`, `[eval] step 6`, `SUMMARY` |
 | 6 | Шаг 5: гейт | asserts (в т.ч. world_size==NPROC) | `SMOKE PASS ✓` |
 | 7 | Шаг 5b: benchmark | 60 шагов, оценка полного прогона | «train: X мин; eval: Y мин; ИТОГО ~Z ч» |
