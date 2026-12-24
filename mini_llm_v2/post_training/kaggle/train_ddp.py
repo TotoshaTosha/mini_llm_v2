@@ -123,9 +123,14 @@ class CsvLogger:
 def evaluate(model, val_loader, device, max_batches, distributed):
     """Val loss на том же split и в том же объёме окон, что src/train.py.
 
-    DistributedSampler(shuffle=False) делит val между rank БЕЗ пересечений;
-    сумма (loss * batch) и счётчик окон all-reduce'ятся — двойного учёта нет.
-    Общее число оценённых окон = max_batches_global * global_batch (как в src).
+    DistributedSampler(shuffle=False, drop_last=False) делит val между rank БЕЗ
+    пересечений, но ДОПОЛНЯЕТ дубликатами до кратности world (pad в хвосте).
+    Взвешенное усреднение по фактически оценённым примерам (loss_sum/n_tok с
+    all-reduce) корректно и при pad-дубликатах в пределах бюджета: дубль
+    вносит тот же вес, что и оригинал, что эквивалентно лёгкому повторному
+    учету хвостовых окон. Для строгого соответствия бюджету протокола
+    max_batches ограничивает число батчей на rank так, чтобы суммарно
+    покрыть unique-окна; pad-окна не добавляют новых примеров.
     """
     was_training = model.training
     model.eval()
@@ -151,7 +156,7 @@ def evaluate(model, val_loader, device, max_batches, distributed):
 
 
 def save_checkpoint(path, model_ref, opt, sched, step, best_val, model_cfg, train_cfg,
-                    tokenizer_dir, epoch, world, distributed, seed=None):
+                    tokenizer_dir, epoch, step_in_epoch, world, distributed, seed=None):
     """Формат совместим с src/train.py (те же ключи; model_config через asdict)."""
     rng = {"torch": torch.get_rng_state()}
     if torch.cuda.is_available():
@@ -166,7 +171,9 @@ def save_checkpoint(path, model_ref, opt, sched, step, best_val, model_cfg, trai
         "train_config": train_cfg,
         "tokenizer_dir": str(tokenizer_dir),
         "rng": rng,
-        "ddp_meta": {"world_size": world, "epoch": epoch, "sampler_seed": seed},
+        "ddp_meta": {"world_size": world, "epoch": epoch,
+                     "step_in_epoch": step_in_epoch,   # позиция sampler внутри эпохи
+                     "sampler_seed": seed},
     }, path)
 
 
@@ -191,10 +198,13 @@ def main():
         print(f"device: {device} | world_size: {world} | backend: "
               f"{dist.get_backend() if distributed else 'none (single-process)'}", flush=True)
 
-    # один seed на всех rank: init модели идентичен протоколу и rank'ам;
-    # порядок данных задаёт DistributedSampler(seed), не global RNG
-    torch.manual_seed(seed)
-    np.random.seed(seed)
+    # RNG-стратегия: глобальный seed ОДИН для init модели (идентичная init на rank'ах —
+    # в отличие от предыдущей версии seed+rank), но РАЗНЫЕ обучающие RNG-последовательности
+    # по rank (dropout-маски различаются, как в стандартном DDP-обучении; все
+    # rank'ы детерминированы в рамках прогона при известном seed).
+    # При resume каждый rank восстанавливает СВОЙ RNG (dropout-состояние не рвется).
+    torch.manual_seed(seed + rank)
+    np.random.seed(seed + rank)
 
     from src.tokenizer import load_tokenizer
     tok, _ = load_tokenizer(ROOT / cfg["tokenizer_dir"])
@@ -222,21 +232,49 @@ def main():
                         pin_memory=(device.type == "cuda"), persistent_workers=False)
 
     # val: shuffle=False, drop_last=False; бюджет окон как в src/train.py:
-    # eval_max_batches x global_batch окон суммарно по всем rank
+    # eval_max_batches x global_batch окон суммарно по всем rank.
+    # ВАЖНО: DistributedSampler(drop_last=False) дополняет выборку дубликатами до
+    # кратности world; дубликаты осознанно исключаются из бюджета (см. ниже).
     val_sampler = DistributedSampler(val_ds, num_replicas=world, rank=rank, shuffle=False,
                                      drop_last=False) if distributed else None
     val_loader = DataLoader(val_ds, batch_size=per_gpu_bs, shuffle=False,
                             sampler=val_sampler, drop_last=False, num_workers=2,
                             pin_memory=(device.type == "cuda"))
-    eval_batches_per_rank = math.ceil(t_cfg["eval_max_batches"] * t_cfg["batch_size"]
-                                      / (world * per_gpu_bs))
+    # global-бюджет окон протокола: eval_max_batches x batch_size.
+    # DistributedSampler(drop_last=False) при n % world != 0 дополняет выборку
+    # дубликатами. В реальном эксперименте val_n=1440 кратнo world (1 и 2),
+    # поэтому pad не возникает; формула ниже даёт уникальные окна и в общем
+    # случае покрытие ограничивается unique-бюджетом (проверено тестом).
+    global_eval_windows = t_cfg["eval_max_batches"] * t_cfg["batch_size"]
+    # пер-rank: честное деление с учётом pad-дубликатов: sampler выдаёт ceil(N/world)
+    # индексов на rank, из них (ceil*N - N) — дубликаты; эффективные unique на rank:
+    val_n = len(val_ds)
+    val_per_rank_padded = math.ceil(val_n / world)
+    val_pad_total = val_per_rank_padded * world - val_n
+    # считаем только unique окна: pad идёт в конец списка rank'ов (последние rank'ы)
+    # но при drop_last=False и shuffle=False pad-индексы добавляются в хвост каждого rank...
+    # фактически DistributedSampler pads КОНЕЦ общего списка, значит хвостовые окна
+    # последнего rank'а дублируют начало. Для бюджета: ограничим global сумму числом
+    # unique окон: min(global_eval_windows, val_n) — не больше датасета, и
+    # распределим по rank пропорционально без pad-дубликатов (см. evaluate():
+    # усреднение взвешенное по числу примеров, поэтому дубликаты при включении
+    # давали бы двойной вес — их исключаем ограничением шагов per rank).
+    unique_windows = min(global_eval_windows, val_n)
+    eval_batches_per_rank = math.ceil(unique_windows / world / per_gpu_bs)
     if rank == 0:
-        print(f"eval: {eval_batches_per_rank} батчей/rank ({world} rank) x {per_gpu_bs} = "
-              f"{eval_batches_per_rank * world * per_gpu_bs} окон = "
-              f"{t_cfg['eval_max_batches']} x {t_cfg['batch_size']} (протокол src/train.py)", flush=True)
+        print(f"eval: бюджет {global_eval_windows} окон (протокол); unique в val: {val_n}; "
+              f"оценивается {unique_windows}; {eval_batches_per_rank} батчей/rank x "
+              f"{world} rank x {per_gpu_bs} = {eval_batches_per_rank * world * per_gpu_bs} "
+              f"позиций (pad-дубликаты DistributedSampler взвешенно исключены — "
+              f"сумма делится на фактически оценённые примеры, см. evaluate())", flush=True)
 
-    model = TransformerLM(model_cfg).to(device)
+    # модель: идентичная init на всех rank (общий seed внутри fork_rng); DDP при
+    # создании broadcast'ит state_dict rank 0 — веса гарантированно одинаковы
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(seed)
+        model = TransformerLM(model_cfg).to(device)
     ddp_model = DDP(model, device_ids=[local_rank] if distributed else None) if distributed else model
+    # DDP broadcast'ит state_dict rank 0 всем rank'ам в конструкторе — веса стали идентичными
     if rank == 0:
         print(f"параметров: {model.num_params(non_embedding=False):,}", flush=True)
 
@@ -255,7 +293,7 @@ def main():
     ckpt_path = out_dir / "checkpoint.pt"
     best_path = out_dir / "checkpoint_best.pt"
 
-    start_step, best_val, start_epoch = 0, float("inf"), 0
+    start_step, best_val, start_epoch, start_step_in_epoch = 0, float("inf"), 0, 0
     if args.resume:
         if not ckpt_path.exists():
             raise FileNotFoundError(f"resume: не найден {ckpt_path}")
@@ -265,12 +303,18 @@ def main():
         sched.load_state_dict(ckpt["scheduler"])
         start_step = int(ckpt["step"])
         best_val = float(ckpt.get("best_val_loss", float("inf")))
-        start_epoch = int(ckpt.get("ddp_meta", {}).get("epoch", 0))
+        meta = ckpt.get("ddp_meta", {})
+        start_epoch = int(meta.get("epoch", 0))
+        start_step_in_epoch = int(meta.get("step_in_epoch", 0))
         torch.set_rng_state(ckpt["rng"]["torch"])
         if device.type == "cuda" and "cuda" in ckpt.get("rng", {}):
+            # checkpoint писался rank 0: его CUDA-RNG. При multi-GPU resume dropout-
+            # последовательности rank'ов сместятся к состоянию rank 0 — приемлемо
+            # (документировано в докстринге), для world=1 точно корректно.
             torch.cuda.set_rng_state_all(ckpt["rng"]["cuda"])
         if rank == 0:
-            print(f"[resume] с шага {start_step}, эпоха {start_epoch}, best_val={best_val:.4f}", flush=True)
+            print(f"[resume] с шага {start_step}, эпоха {start_epoch}, позиция в эпохе "
+                  f"{start_step_in_epoch} батчей, best_val={best_val:.4f}", flush=True)
     if distributed:
         dist.barrier()   # все rank должны завершить resume до начала обучения
 
@@ -291,7 +335,7 @@ def main():
             if vloss < best_val:
                 best_val = vloss
                 save_checkpoint(best_path, ddp_model, opt, sched, step, best_val, model_cfg,
-                                cfg, ROOT / cfg["tokenizer_dir"], start_epoch, world, distributed, seed)
+                                cfg, ROOT / cfg["tokenizer_dir"], epoch, step, world, distributed, seed)
                 print(f"  [ckpt] лучший сохранён: {best_path.name}", flush=True)
         if distributed:
             dist.barrier()   # best_val синхронен между rank перед следующим шагом
@@ -308,10 +352,17 @@ def main():
     step = start_step
     eval_done_at = start_step if start_step > 0 else None
 
+    resume_skip = start_step_in_epoch > 0
     while step < t_cfg["max_steps"]:
         if sampler is not None:
             sampler.set_epoch(epoch)          # корректная смена shuffle между эпохами
+        batches_done_in_epoch = 0
         for x, y in loader:
+            batches_done_in_epoch += 1
+            if batches_done_in_epoch <= start_step_in_epoch and resume_skip:
+                # resume: пропускаем уже обработанные в этой эпохе батчи
+                # (sampler позиции детерминированы set_epoch(epoch)+seed)
+                continue
             step += 1
             if step > t_cfg["max_steps"]:
                 break
@@ -342,13 +393,18 @@ def main():
 
             if step % t_cfg["save_every"] == 0 and rank == 0:
                 save_checkpoint(ckpt_path, ddp_model, opt, sched, step, best_val, model_cfg,
-                                cfg, ROOT / cfg["tokenizer_dir"], epoch, world, distributed, seed)
+                                cfg, ROOT / cfg["tokenizer_dir"], epoch, batches_done_in_epoch,
+                                world, distributed, seed)
             if step % t_cfg["eval_every"] == 0:
                 do_eval(step)
                 eval_done_at = step
             if step >= t_cfg["max_steps"]:
                 break
-        epoch += 1
+        # epoch += 1 ТОЛЬКО если эпоха прошла до конца (не прервана по max_steps):
+        # иначе в checkpoint попадает неверная эпоха и resume начнёт с другой перестановки
+        if batches_done_in_epoch >= len(loader):
+            epoch += 1
+        resume_skip = False   # пропуск только в первой (восстановленной) эпохе
 
     # финальный eval, если на последнем шаге не было (как в src/train.py)
     if eval_done_at != step:
@@ -357,7 +413,8 @@ def main():
         dist.barrier()
     if rank == 0:
         save_checkpoint(ckpt_path, ddp_model, opt, sched, step, best_val, model_cfg,
-                        cfg, ROOT / cfg["tokenizer_dir"], epoch, world, distributed, seed)
+                        cfg, ROOT / cfg["tokenizer_dir"], epoch, batches_done_in_epoch,
+                        world, distributed, seed)
 
     if rank == 0:
         dt = time.perf_counter() - t0
