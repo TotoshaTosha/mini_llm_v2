@@ -1,7 +1,12 @@
 # окружения и кэши
 .venv/
 mini_llm_v2/post_training/.venv/
-ai_project/.hf_cache/
+# Hugging Face cache
+.hf_cache/
+
+# Processed training corpus
+mini_llm_v2/data/processed/train.txt
+mini_llm_v2/data/processed/val.txt
 __pycache__/
 *.pyc
 
