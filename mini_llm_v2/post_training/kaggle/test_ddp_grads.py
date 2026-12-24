@@ -24,8 +24,8 @@ def worker(rank, world, full_x, full_y):
         import torch.distributed as dist
         from torch.nn.parallel import DistributedDataParallel as DDP
 
-        if rank == 0 and os.path.exists(INIT_FILE):
-            os.remove(INIT_FILE)
+        # INIT_FILE удаляется В main() до spawn (п. 7 задания): удаление в worker
+        # rank 0 создавало гонку — rank 1 мог начать рандеву до удаления файла.
         dist.init_process_group(backend="gloo", init_method=f"file://{INIT_FILE}",
                                 rank=rank, world_size=world)
         torch.manual_seed(SEED)                     # идентичная init модели на rank'ах
@@ -64,7 +64,10 @@ if __name__ == "__main__":
     full_x = torch.randn(B, 8)
     full_y = torch.randn(B, 8)
 
-    for f in ("result.pt", "err_0.txt", "err_1.txt"):
+    # очистка артефактов прошлых прогонов ДО запуска процессов (включая INIT_FILE:
+    # file-store создаётся в момент рандеву, stale-файл от прошлого прогона
+    # указывал бы на чужие процессы)
+    for f in ("result.pt", "err_0.txt", "err_1.txt", os.path.basename(INIT_FILE)):
         p = os.path.join(OUT_DIR, f)
         if os.path.exists(p):
             os.remove(p)

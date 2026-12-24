@@ -5,7 +5,7 @@
     rank'ов -> градиент одного шага эквивалентен batch 32;
   - те же данные (train_ids/val_ids.npy), токенизатор, LR-расписание (warmup+cosine),
     weight-decay группы, grad_clip, eval-протокол: eval каждые eval_every шагов на
-    val_ids, eval_max_batches x 32 ОКОН на прогон (как в src/train.py);
+    val_ids, все 1440 окон (полный val, как в src/train.py);
   - checkpoint-формат: тот же набор полей (model/optimizer/scheduler/step/
     best_val_loss/model_config asdict/train_config/tokenizer_dir/rng) — загружается
     src/train.py --resume; модель DDP сохраняется через module.state_dict().
@@ -123,14 +123,11 @@ class CsvLogger:
 def evaluate(model, val_loader, device, max_batches, distributed):
     """Val loss на том же split и в том же объёме окон, что src/train.py.
 
-    DistributedSampler(shuffle=False, drop_last=False) делит val между rank БЕЗ
-    пересечений, но ДОПОЛНЯЕТ дубликатами до кратности world (pad в хвосте).
-    Взвешенное усреднение по фактически оценённым примерам (loss_sum/n_tok с
-    all-reduce) корректно и при pad-дубликатах в пределах бюджета: дубль
-    вносит тот же вес, что и оригинал, что эквивалентно лёгкому повторному
-    учету хвостовых окон. Для строгого соответствия бюджету протокола
-    max_batches ограничивает число батчей на rank так, чтобы суммарно
-    покрыть unique-окна; pad-окна не добавляют новых примеров.
+    Конфигурация протокола проверена в main(): val_n=1440 делится на world без
+    pad, и все 1440 unique окон покрываются без пересечений rank'ов, поэтому
+    здесь никаких pad-допущений не требуется: rank проходит свои
+    eval_batches_per_rank батчей, суммы (loss * n) all-reduce'ятся и делятся
+    на фактически оценённые окна (все 1440, как в src/train.py).
     """
     was_training = model.training
     model.eval()
@@ -271,10 +268,16 @@ def main():
         raise RuntimeError(
             f"Validation: {eval_batches_per_rank} батчей/rank x {per_gpu_bs} x {world} "
             f"!= val_n={val_n} — хвостовые окна терялись бы; изменить конфиг")
+    # eval-бюджет протокола: 64 x 32 = 2048 ПОЗИЦИЙ > 1440 окон val — покрывается
+    # весь val (как в src/train.py: его evaluate() идёт по всему val_loader, а не
+    # до бюджета). Если бы бюджет был МЕНЬШЕ val — это изменение протокола:
+    # явно падаем вместо молчаливой частичной оценки (п. 6 задания).
     if global_eval_windows < val_n:
-        # протокольный бюджет (64x32=2048) МЕНЬШЕ val (1440)? — невозможная ситуация,
-        # но проверяем: тогда покрытие будет частичным и его надо зафиксировать явно
-        pass  # в текущей конфигурации 2048 > 1440: оценивается весь val (как в src/train.py)
+        raise RuntimeError(
+            f"eval-бюджет протокола ({global_eval_windows} = "
+            f"eval_max_batches {t_cfg['eval_max_batches']} x batch {t_cfg['batch_size']}) "
+            f"меньше validation ({val_n} окон): протокол предполагает оценку всего "
+            f"val; изменение бюджета = изменение протокола — требует явного решения")
     if rank == 0:
         print(f"eval: val_n={val_n} окон, делится на {world} rank без pad; "
               f"{eval_batches_per_rank} батчей/rank x {per_gpu_bs} x {world} = {val_n} "
@@ -365,7 +368,9 @@ def main():
         return vloss
 
     model.train()
-    loss_sum, n = 0.0, 0
+    loss_sum, n = 0.0, 0            # локальная потеря rank (для отладки)
+    loss_sum_global = 0.0           # средняя потеря по effective batch за ПОСЛЕДНИЙ log-интервал
+                                    # (сбрасывается после каждого логирования — как src/train.py)
     step_times, last_t = [], time.perf_counter()
     grad_norm_last = None
     eval_time_total, eval_count = 0.0, 0
@@ -399,18 +404,39 @@ def main():
             opt.step()
             sched.step()
 
+            # loss этого rank — на ЛОКАЛЬНЫХ per_gpu_bs примерах; для метрики
+            # effective batch усредняем по rank (all-reduce), иначе в metrics.csv
+            # и summary попадает локальная потеря rank 0, а не общая (п. 5 задания)
             loss_sum += loss.item(); n += 1
+            # all-reduce mean по rank'ам: общий loss на effective batch 32
+            if distributed:
+                loss_t = loss.detach().clone()
+                dist.all_reduce(loss_t)
+                loss_global = (loss_t / world).item()
+            else:
+                loss_global = loss.item()
+            loss_sum_global += loss_global
             grad_norm_last = gn
+            # тайминг шага: только train-время (п. 4 задания):
+            #  - CUDA sync перед замером (асинхронность CUDA искажает per-step время);
+            #  - eval-время НЕ входит в step_times (do_eval отдельно суммируется в
+            #    eval_time_total, исключается из train-времени и не учитывается дважды
+            #    в оценке полного прогона).
+            if device.type == "cuda":
+                torch.cuda.synchronize(device)
             now = time.perf_counter()
             step_times.append(now - last_t); last_t = now
 
             if rank == 0 and step % t_cfg["log_every"] == 0:
-                avg = loss_sum / n
+                # среднее ПОСЛЕДНЕГО log-интервала (как в src/train.py: running_sum
+                # сбрасывается после логирования) — среднее по effective batch (all-reduce)
+                avg = loss_sum_global / n
                 logger.log([step, "train", f"{avg:.6f}", f"{math.exp(avg):.4f}",
                             f"{sched.get_last_lr()[0]:.3e}", f"{float(gn):.4f}",
                             step * tokens_per_step, f"{now - t0:.1f}"])
                 print(f"step {step:5d} | loss {avg:.4f} | lr {sched.get_last_lr()[0]:.2e} | "
                       f"{now - t0:.0f}s | {sum(step_times)/len(step_times):.2f} с/шаг", flush=True)
+                loss_sum_global, n = 0.0, 0     # сброс интервала (согласовано с src/train.py)
 
             if step % t_cfg["save_every"] == 0 and rank == 0:
                 save_checkpoint(ckpt_path, ddp_model, opt, sched, step, best_val, model_cfg,
@@ -419,6 +445,13 @@ def main():
             if step % t_cfg["eval_every"] == 0:
                 do_eval(step)
                 eval_done_at = step
+                # eval-время НЕ должно попадать в следующий step_times (комментарий
+                # выше утверждает это, но last_t оставался до eval-времени -> sum(
+                # step_times) включал периодические eval и в прогнозе полного прогона
+                # eval учитывался дважды). Синхронизация CUDA + сброс last_t.
+                if device.type == "cuda":
+                    torch.cuda.synchronize(device)
+                last_t = time.perf_counter()
             if step >= t_cfg["max_steps"]:
                 break
         # epoch += 1 ТОЛЬКО если эпоха прошла до конца (не прервана по max_steps):
@@ -449,7 +482,9 @@ def main():
         summary = {
             "steps_done": step, "world_size": world, "per_gpu_batch": per_gpu_bs,
             "effective_batch": per_gpu_bs * world,
-            "train_loss_mean_last_log": loss_sum / n,
+            "train_loss_mean_last_log": (loss_sum_global / n) if n > 0 else None,
+            # ^ среднее ПОСЛЕДНЕГО log-интервала (как CSV train-строки src/train.py);
+            # имя поля оставлено для совместимости, но теперь это не среднее за весь запуск
             "grad_norm_last": float(grad_norm_last) if grad_norm_last is not None else None,
             "best_val_loss": best_val if math.isfinite(best_val) else None,
             "val_ppl_at_best": math.exp(best_val) if math.isfinite(best_val) else None,
@@ -457,8 +492,11 @@ def main():
             "epoch": epoch,
             "sampler_seed": seed,
             "wall_s": round(dt, 1),
+            # s_per_step: чистое train-время/шаг (CUDA-sync'd, без eval-времени,
+            # т.к. do_eval замеряется отдельно и вычитается из train_time_s) —
+            # по нему считается прогноз полного прогона, без двойного учёта eval
             "s_per_step": round(sum(step_times) / max(len(step_times), 1), 2),
-            "train_time_s": round(dt - eval_time_total, 1),
+            "train_time_s": round(sum(step_times), 1),   # суммарное train-время шагов
             "eval_time_s": round(eval_time_total, 1),
             "eval_count": eval_count,
             "eval_s_per_call": round(eval_time_total / max(eval_count, 1), 1),

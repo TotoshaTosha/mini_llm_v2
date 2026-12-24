@@ -30,10 +30,12 @@
 3. Скопируй токен (показывается один раз).
 4. На Kaggle: https://www.kaggle.com/settings → раздел **Secrets** → **Add a
    secret**: Label = `GITHUB_TOKEN`, Value = вставленный токен.
-5. В ноутбуке токен подхватится через `UserSecretsClient` — в код он НЕ попадает.
-   Клонирование передаёт токен временным HTTP-заголовком: он **не сохраняется
-   в `.git/config`** (ноутбук проверяет это assert'ом и печатает «токен в
-   .git/config: НЕТ»).
+5. В ноутбуке токен подхватится через `UserSecretsClient` и передаётся git'у
+   через **временный GIT_ASKPASS-скрипт** (создаётся в /tmp с правами 0o700,
+   удаляется сразу после клонирования — и при успехе, и при ошибке). Токен не
+   попадает: в URL clone, в аргументы командной строки, в `.git/config`, в вывод
+   и traceback (маскируется). Ноутбук проверяет чистоту `.git/config` assert'ами
+   и печатает «проверки утечки: .git/config чист».
 
 **Вариант B — публичный GitHub:** сделай репозиторий публичным (Settings →
 Danger Zone → Change visibility → Public). Ничего больше не нужно. Минус: код
@@ -47,21 +49,27 @@ Danger Zone → Change visibility → Public). Ничего больше не н
    cd E:\ai_project
    python -c "
    import zipfile, os
-   skip = ('.git', '.hf_cache', '.venv', '__pycache__', 'backups',
-           'mini_llm_v2/checkpoints', 'mini_llm_v2/data/processed',
-           'mini_llm_v2/post_training/.venv', 'mini_llm_v2/post_training/runs',
-           'mini_llm_v2/post_training/data', 'mini_llm_v2/post_training/checkpoints',
-           'mini_llm_v2/post_training/logs', 'literature')
+   # каталоги-исключения (проверка по нормализованному пути, без ad-hoc арифметики
+   # строк: rel + '/'.startswith(...) в старой версии вызывала TypeError str+bool)
+   skip_dirs = {'.git', '.hf_cache', '.venv', '__pycache__', 'backups', 'literature'}
+   skip_subpaths = (
+       'mini_llm_v2/checkpoints', 'mini_llm_v2/data/processed',
+       'mini_llm_v2/post_training/.venv', 'mini_llm_v2/post_training/runs',
+       'mini_llm_v2/post_training/data', 'mini_llm_v2/post_training/checkpoints',
+       'mini_llm_v2/post_training/logs', 'mini_llm_v2/.tmp_smoke',
+   )
+   bad_ext = ('.pt', '.npy', '.log', '.zip')
    with zipfile.ZipFile('mini_llm_v2_code.zip', 'w', zipfile.ZIP_DEFLATED) as z:
        for root, dirs, files in os.walk('mini_llm_v2'):
            rel = root.replace(os.sep, '/')
-           if any(rel.startswith(s) or rel + '/'.startswith(s) for s in skip):
+           dirs[:] = [d for d in dirs if d not in skip_dirs]        # не спускаться в исключённые
+           if any(rel == sp or rel.startswith(sp + '/') for sp in skip_subpaths):
                dirs[:] = []
                continue
            for f in files:
-               p = os.path.join(root, f)
-               if not f.endswith(('.pt', '.npy', '.log')):
-                   z.write(p, p)
+               if f.endswith(bad_ext):
+                   continue
+               z.write(os.path.join(root, f), os.path.join(root, f).replace(os.sep, '/'))
    print('OK')
    "
    ```
@@ -169,7 +177,10 @@ Internet.
   корректный effective batch, world_size, seed.
 - Точная оценка времени — только после benchmark-ячейки (60 шагов): она
   показывает **отдельно** время обучения и время валидации и рассчитывает
-  полный прогон как `train_с/шаг × 2000 + eval_с/вызов × 10` (10 периодических eval: последний совпадает с финальным шагом, дополнительного финального вызова нет).
+  полный прогон как `train_с/шаг × 2000 + eval_с/вызов × 10` (10 периодических
+  eval: последний совпадает с финальным шагом, дополнительного вызова нет).
+  `train_с/шаг` — чистое train-время шага (замер с CUDA-sync, eval-время в него
+  НЕ входит и учтено отдельно), поэтому двойного учёта eval нет.
 - Оценка по 6 шагам smoke не используется (прогрев CUDA искажает среднее).
 
 ### Шаг 6. Полное обучение
@@ -228,10 +239,13 @@ Internet.
 4. Ячейка Шаг 6b: `RESUME = True` → запусти. Тренер продолжит с сохранённого
    шага (model/optimizer/scheduler/RNG), доедет до 2000 и допишет summary.
 
-Ограничение честности: при resume в новой сессии восстановление побитово
-точного RNG возможных desktop-процессов невозможно, но model/opt/sched/step
-восстанавливаются полностью; расхождение с непрерывным прогоном — в пределах
-шума (аналогично документированной несходимости побитовой траектории DDP).
+Эквивалентность resume проверена локально: прогон 5 шагов -> новая сессия ->
+resume до 8 шагов даёт тот же val loss, что непрерывные 8 шагов (расхождение
+6e-08 — float-шум; веса/optimizer/scheduler совпадают до 1e-07). Порядок данных
+после resume тоже проверен (test_resume_data.py: батчи содержимо идентичны
+непрерывному прогону, включая resume через границу эпохи — test_epoch_boundary.py).
+Ограничение: resume с dropout>0 на multi-GPU восстанавливает всем rank RNG rank 0
+(в текущем протоколе dropout=0, тренер упадёт с понятной ошибкой при попытке).
 
 ---
 
@@ -258,7 +272,9 @@ Internet.
 3. `checkpoint_best.pt` существует (тренер сохраняет при каждом улучшении best val loss);
 4. `metrics.csv` содержит train- и val-строки, все значения численно конечны
    (NaN/Inf в любой строке = провал);
-5. `best_val_loss`, `train_loss_mean_last_log`, `grad_norm_last` конечны.
+5. `best_val_loss`, `train_loss_mean_last_log` (среднее ПОСЛЕДНЕГО log-интервала,
+   как train-строки metrics.csv в src/train.py — не среднее за весь прогон),
+   `grad_norm_last` конечны.
 
 Ячейка Шаг 7 проверяет smoke/bench/full РАЗНЫМИ наборами критериев и печатает
 «SMOKE/BENCH/FULL: УСПЕХ» или «НЕ ПРОЙДЕН — причины» по каждому прогону отдельно.
