@@ -1,0 +1,57 @@
+
+============ EXP2: ручной backward (fp16-веса, CE-путь, без Trainer) ============
+Loading weights:   0%|          | 0/290 [00:00<?, ?it/s]Loading weights:   1%|▏         | 4/290 [00:00<00:09, 30.97it/s]Loading weights:   9%|▉         | 26/290 [00:00<00:02, 128.43it/s]Loading weights:  88%|████████▊ | 255/290 [00:00<00:00, 1047.36it/s]Loading weights: 100%|██████████| 290/290 [00:00<00:00, 867.58it/s] 
+EXP2: PeftModel создан: trainable=8,798,208 параметров, dtypes=['torch.float32']
+EXP2a: loss=4.2451 | градиенты ПОСЛЕ unscaled backward: {'none': 0, 'finite_nonzero': 168, 'all_zero': 168, 'has_inf_nan': 0, 'max_abs': 1.3379536867141724}
+EXP2b: градиенты ПОСЛЕ scaled backward (x65536): {'none': 0, 'finite_nonzero': 164, 'all_zero': 164, 'has_inf_nan': 8, 'max_abs': 70597.734375}
+
+================ EXP1: Trainer fp16 (воспроизведение) ================
+Loading weights:   0%|          | 0/290 [00:00<?, ?it/s]Loading weights:   2%|▏         | 5/290 [00:00<00:06, 42.59it/s]Loading weights:   6%|▌         | 16/290 [00:00<00:03, 78.06it/s]Loading weights:   9%|▊         | 25/290 [00:00<00:04, 56.00it/s]Loading weights:  11%|█         | 32/290 [00:00<00:05, 49.81it/s]Loading weights: 100%|██████████| 290/290 [00:00<00:00, 467.90it/s]
+E:\ai_project\mini_llm_v2\post_training\.venv\Lib\site-packages\transformers\training_args.py:1541: FutureWarning: `gradient_checkpointing` is deprecated and will be removed in v6. Use `activation_checkpointing` instead.
+  warnings.warn(f"`{old}` is deprecated and will be removed in v6. Use `{new}` instead.", FutureWarning)
+E:\ai_project\mini_llm_v2\post_training\.venv\Lib\site-packages\transformers\training_args.py:1541: FutureWarning: `gradient_checkpointing_kwargs` is deprecated and will be removed in v6. Use `activation_checkpointing_kwargs` instead.
+  warnings.warn(f"`{old}` is deprecated and will be removed in v6. Use `{new}` instead.", FutureWarning)
+Adding EOS to train dataset:   0%|          | 0/4 [00:00<?, ? examples/s]Adding EOS to train dataset: 100%|██████████| 4/4 [00:00<00:00, 698.35 examples/s]
+Tokenizing train dataset:   0%|          | 0/4 [00:00<?, ? examples/s][RANK 0] The tokenized prompt is not a prefix of the tokenized prompt+completion, usually because the chat template renders the prompt alone differently or because tokens merge across the boundary. The completion starts where they diverge, and this end of the prompt is left out of the training sequence: '.'. The model is trained on a context that differs from the one it sees at inference. To avoid it, use a chat template that renders the prompt the same way in both cases, or end the prompt on a token boundary. This warning is shown once, but it likely applies to every example in the dataset.
+Tokenizing train dataset: 100%|██████████| 4/4 [00:00<00:00, 556.98 examples/s]
+Dropping fully truncated examples from train dataset:   0%|          | 0/4 [00:00<?, ? examples/s]Dropping fully truncated examples from train dataset: 100%|██████████| 4/4 [00:00<00:00, 1250.91 examples/s]
+Computing reference log probs for train dataset:   0%|          | 0/2 [00:00<?, ?it/s]Computing reference log probs for train dataset:  50%|█████     | 1/2 [00:00<00:00,  4.59it/s]Computing reference log probs for train dataset: 100%|██████████| 2/2 [00:00<00:00,  5.63it/s]Computing reference log probs for train dataset: 100%|██████████| 2/2 [00:00<00:00,  5.45it/s]
+Caching reference log probs for train dataset:   0%|          | 0/4 [00:00<?, ? examples/s]Caching reference log probs for train dataset: 100%|██████████| 4/4 [00:00<00:00, 161.38 examples/s]
+Flattening the indices:   0%|          | 0/4 [00:00<?, ? examples/s]Flattening the indices: 100%|██████████| 4/4 [00:00<00:00, 1113.95 examples/s]
+Flattening the indices:   0%|          | 0/4 [00:00<?, ? examples/s]Flattening the indices: 100%|██████████| 4/4 [00:00<00:00, 252.42 examples/s]
+EXP1: trainable-тензоров: 336, dtypes=['torch.float32']
+EXP1 TEST A: max|logits(ON) - logits(OFF)| при случайном lora_B = 1.470e+01 (адаптер В графе)
+EXP2c: fused-путь backward (CE-магнитуда): grads={'none': 0, 'finite_nonzero': 168, 'all_zero': 168, 'has_inf_nan': 0, 'max_abs': 55.25490188598633}
+  0%|          | 0/2 [00:00<?, ?it/s][EXP1] on_train_begin: scaler=GradScaler scale=65536.0 | opt=AdamW groups=2 tensors=336 | оптимизатор держит те же тензоры модели: 336/336
+[EXP1] pre_opt_step 0: scale=65536.0 found_inf={'cuda:0': 1.0} grads={'none': 0, 'finite_nonzero': 0, 'all_zero': 0, 'has_inf_nan': 336, 'max_abs': 0.0}
+ 50%|█████     | 1/2 [00:01<00:01,  1.04s/it][EXP1] step_end 1: was_skipped=True scale=32768.0 lora_B absmax=0.000e+00
+                                              50%|█████     | 1/2 [00:01<00:01,  1.04s/it]{'loss': '0.6931', 'grad_norm': 'nan', 'learning_rate': '5e-05', 'entropy': '4.05', 'num_tokens': '40', 'logits/chosen': '-1.186', 'logits/rejected': '-0.9669', 'mean_token_accuracy': '0.2857', 'rewards/chosen': '0', 'rewards/rejected': '0', 'rewards/accuracies': '0', 'rewards/margins': '0', 'logps/chosen': '-29.94', 'logps/rejected': '-66.63', 'epoch': '0.5'}
+[EXP1] pre_opt_step 1: scale=32768.0 found_inf={'cuda:0': 1.0} grads={'none': 0, 'finite_nonzero': 0, 'all_zero': 0, 'has_inf_nan': 336, 'max_abs': 0.0}
+100%|██████████| 2/2 [00:02<00:00,  1.02s/it][EXP1] step_end 2: was_skipped=True scale=16384.0 lora_B absmax=0.000e+00
+                                             100%|██████████| 2/2 [00:02<00:00,  1.02s/it]                                             100%|██████████| 2/2 [00:02<00:00,  1.02s/it]100%|██████████| 2/2 [00:02<00:00,  1.04s/it]
+{'loss': '0.6931', 'grad_norm': 'nan', 'learning_rate': '5e-05', 'entropy': '3.683', 'num_tokens': '75', 'logits/chosen': '-1.239', 'logits/rejected': '-0.3976', 'mean_token_accuracy': '0.1429', 'rewards/chosen': '0', 'rewards/rejected': '0', 'rewards/accuracies': '0', 'rewards/margins': '0', 'logps/chosen': '-33.29', 'logps/rejected': '-75.02', 'epoch': '1'}
+{'train_runtime': '2.092', 'train_samples_per_second': '1.912', 'train_steps_per_second': '0.956', 'train_loss': '0.6931', 'epoch': '1'}
+EXP1 итог: изменённых параметров=0, max_delta=0.000e+00, losses=[0.6931471824645996, 0.6931471824645996], time=2.4s
+
+============ EXP3: Trainer, веса fp32 (+autocast fp16) ============
+Loading weights:   0%|          | 0/290 [00:00<?, ?it/s]Loading weights:   8%|▊         | 23/290 [00:00<00:01, 219.32it/s]Loading weights:  18%|█▊        | 53/290 [00:00<00:00, 265.70it/s]Loading weights:  28%|██▊       | 80/290 [00:00<00:00, 259.63it/s]Loading weights:  38%|███▊      | 109/290 [00:00<00:00, 267.55it/s]Loading weights:  47%|████▋     | 136/290 [00:00<00:00, 265.84it/s]Loading weights:  56%|█████▌    | 163/290 [00:00<00:00, 244.39it/s]Loading weights:  65%|██████▍   | 188/290 [00:00<00:00, 220.09it/s]Loading weights:  74%|███████▍  | 214/290 [00:00<00:00, 214.85it/s]Loading weights:  82%|████████▏ | 239/290 [00:01<00:00, 214.94it/s]Loading weights:  91%|█████████ | 264/290 [00:01<00:00, 215.98it/s]Loading weights: 100%|██████████| 290/290 [00:01<00:00, 239.43it/s]
+Adding EOS to train dataset:   0%|          | 0/4 [00:00<?, ? examples/s]Adding EOS to train dataset: 100%|██████████| 4/4 [00:00<00:00, 1448.18 examples/s]
+Tokenizing train dataset:   0%|          | 0/4 [00:00<?, ? examples/s]Tokenizing train dataset: 100%|██████████| 4/4 [00:00<00:00, 729.35 examples/s]
+Dropping fully truncated examples from train dataset:   0%|          | 0/4 [00:00<?, ? examples/s]Dropping fully truncated examples from train dataset: 100%|██████████| 4/4 [00:00<00:00, 1320.94 examples/s]
+Computing reference log probs for train dataset:   0%|          | 0/2 [00:00<?, ?it/s]Computing reference log probs for train dataset:  50%|█████     | 1/2 [00:00<00:00,  5.64it/s]Computing reference log probs for train dataset: 100%|██████████| 2/2 [00:00<00:00,  5.83it/s]Computing reference log probs for train dataset: 100%|██████████| 2/2 [00:00<00:00,  5.80it/s]
+Caching reference log probs for train dataset:   0%|          | 0/4 [00:00<?, ? examples/s]Caching reference log probs for train dataset: 100%|██████████| 4/4 [00:00<00:00, 198.41 examples/s]
+Flattening the indices:   0%|          | 0/4 [00:00<?, ? examples/s]Flattening the indices: 100%|██████████| 4/4 [00:00<00:00, 911.16 examples/s]
+Flattening the indices:   0%|          | 0/4 [00:00<?, ? examples/s]Flattening the indices: 100%|██████████| 4/4 [00:00<00:00, 262.76 examples/s]
+EXP3: trainable dtypes=['torch.float32'], base dtype=torch.float32
+  0%|          | 0/2 [00:00<?, ?it/s][EXP3] on_train_begin: scaler=GradScaler scale=65536.0 | opt=AdamW groups=2 tensors=336 | оптимизатор держит те же тензоры модели: 336/336
+[EXP3] pre_opt_step 0: scale=65536.0 found_inf={'cuda:0': 1.0} grads={'none': 0, 'finite_nonzero': 0, 'all_zero': 0, 'has_inf_nan': 336, 'max_abs': 0.0}
+ 50%|█████     | 1/2 [00:00<00:00,  1.03it/s][EXP3] step_end 1: was_skipped=True scale=32768.0 lora_B absmax=0.000e+00
+                                              50%|█████     | 1/2 [00:01<00:00,  1.03it/s]{'loss': '0.6931', 'grad_norm': 'nan', 'learning_rate': '5e-05', 'entropy': '4.052', 'num_tokens': '40', 'logits/chosen': '-1.185', 'logits/rejected': '-0.9649', 'mean_token_accuracy': '0.2857', 'rewards/chosen': '0', 'rewards/rejected': '0', 'rewards/accuracies': '0', 'rewards/margins': '0', 'logps/chosen': '-29.92', 'logps/rejected': '-66.6', 'epoch': '0.5'}
+[EXP3] pre_opt_step 1: scale=32768.0 found_inf={'cuda:0': 1.0} grads={'none': 0, 'finite_nonzero': 0, 'all_zero': 0, 'has_inf_nan': 336, 'max_abs': 0.0}
+100%|██████████| 2/2 [00:01<00:00,  1.01it/s][EXP3] step_end 2: was_skipped=True scale=16384.0 lora_B absmax=0.000e+00
+                                             100%|██████████| 2/2 [00:02<00:00,  1.01it/s]                                             100%|██████████| 2/2 [00:02<00:00,  1.01it/s]100%|██████████| 2/2 [00:02<00:00,  1.00s/it]
+{'loss': '0.6931', 'grad_norm': 'nan', 'learning_rate': '5e-05', 'entropy': '3.681', 'num_tokens': '75', 'logits/chosen': '-1.238', 'logits/rejected': '-0.398', 'mean_token_accuracy': '0.1429', 'rewards/chosen': '0', 'rewards/rejected': '0', 'rewards/accuracies': '0', 'rewards/margins': '0', 'logps/chosen': '-33.28', 'logps/rejected': '-75.02', 'epoch': '1'}
+{'train_runtime': '2.011', 'train_samples_per_second': '1.989', 'train_steps_per_second': '0.994', 'train_loss': '0.6931', 'epoch': '1'}
+EXP3 итог: изменённых параметров=0, max_delta=0.000e+00, losses=[0.6931471824645996, 0.6931471824645996], rewards/accuracies=[0.0, 0.0], time=2.3s, VRAM пик=2.96 GiB
+
+Результаты сохранены: E:\ai_project\mini_llm_v2\post_training\logs\smoke\diag_results.json

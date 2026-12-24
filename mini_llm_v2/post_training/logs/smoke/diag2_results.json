@@ -1,0 +1,63 @@
+{
+  "exp4_default_scaler_10steps": {
+    "params_changed": 336,
+    "max_delta": 0.0002464994613546878,
+    "losses": [
+      0.6931,
+      0.6931,
+      0.6931,
+      0.6931,
+      0.6611,
+      0.2229,
+      0.2493,
+      0.1446,
+      0.1283,
+      0.0564
+    ],
+    "rewards_acc": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+    ],
+    "time_s": 9.0,
+    "s_per_step": 0.904,
+    "vram_peak_gb": 1.198
+  },
+  "exp5_scaler_disabled_fp16": {
+    "params_changed": 336,
+    "max_delta": 7.50338876969181e-05,
+    "losses": [
+      0.6931,
+      0.6589
+    ],
+    "rewards_acc": [
+      0.0,
+      1.0
+    ],
+    "time_s": 2.1,
+    "s_per_step": 1.028,
+    "vram_peak_gb": 2.037
+  },
+  "exp6_fp32_no_autocast": {
+    "params_changed": 336,
+    "max_delta": 7.503388042096049e-05,
+    "losses": [
+      0.6931,
+      0.6598
+    ],
+    "rewards_acc": [
+      0.0,
+      1.0
+    ],
+    "time_s": 2.1,
+    "s_per_step": 1.067,
+    "vram_peak_gb": 2.917
+  }
+}

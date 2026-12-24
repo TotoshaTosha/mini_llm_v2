@@ -1,0 +1,53 @@
+{
+  "exp2_manual_backward_ce": {
+    "loss_unscaled": 4.245093822479248,
+    "unscaled_grads": {
+      "none": 0,
+      "finite_nonzero": 168,
+      "all_zero": 168,
+      "has_inf_nan": 0,
+      "max_abs": 1.3379536867141724
+    },
+    "scaled_x65536_grads": {
+      "none": 0,
+      "finite_nonzero": 164,
+      "all_zero": 164,
+      "has_inf_nan": 8,
+      "max_abs": 70597.734375
+    },
+    "adapter_dtypes": [
+      "torch.float32"
+    ]
+  },
+  "exp2c_fused_backward": {
+    "none": 0,
+    "finite_nonzero": 168,
+    "all_zero": 168,
+    "has_inf_nan": 0,
+    "max_abs": 55.25490188598633
+  },
+  "exp1_trainer_fp16": {
+    "testA_adapter_in_graph_maxdiff": 14.703125,
+    "params_changed": 0,
+    "max_delta": 0.0,
+    "losses": [
+      0.6931471824645996,
+      0.6931471824645996
+    ],
+    "time_s": 2.4
+  },
+  "exp3_trainer_fp32": {
+    "params_changed": 0,
+    "max_delta": 0.0,
+    "losses": [
+      0.6931471824645996,
+      0.6931471824645996
+    ],
+    "rewards_accuracies": [
+      0.0,
+      0.0
+    ],
+    "time_s": 2.3,
+    "vram_peak_gb": 2.963
+  }
+}
