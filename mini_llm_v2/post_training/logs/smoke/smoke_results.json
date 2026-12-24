@@ -1,0 +1,106 @@
+{
+  "stages": {
+    "sft": {
+      "time_s": 14.9,
+      "vram_peak_gb": 2.068,
+      "adapter_mb": 44.5,
+      "merged_mb": 942.3,
+      "adapter_trainable_params": 8798208,
+      "optimizer_steps_applied": 2,
+      "scaler_init_scale": 1024.0,
+      "scaler_scale_end": 1024.0,
+      "grad_tensors_per_step": 336
+    },
+    "dpo": {
+      "time_s": 13.1,
+      "vram_peak_gb": 2.272,
+      "dpo_adapter_mb": 44.5,
+      "probe_delta_after_steps": 1.08984,
+      "ref_numeric_diff": 0.0,
+      "optimizer_steps_applied": 2,
+      "scaler_init_scale": 1024.0,
+      "scaler_scale_end": 1024.0,
+      "grad_tensors_per_step": 336
+    }
+  },
+  "checks": [
+    {
+      "check": "4a. маскировка: пользователь/система → labels=-100",
+      "pass": true,
+      "note": "в лоссе: 'Hello!<|im_end|>\\n4.<|im_end|>\\n'"
+    },
+    {
+      "check": "4b. стоп-токен <|im_end|> внутри лосса",
+      "pass": true,
+      "note": "иначе модель не учится останавливаться"
+    },
+    {
+      "check": "5. 2 шага SFT: loss и градиенты конечны",
+      "pass": true,
+      "note": "losses=[2.174715518951416, 1.0893739461898804], grads_finite=True"
+    },
+    {
+      "check": "5b. обучаемые параметры изменились за 2 шага",
+      "pass": true,
+      "note": "изменено тензоров: 336"
+    },
+    {
+      "check": "5c. шаги SFT применены (GradScaler не пропустил)",
+      "pass": true,
+      "note": "шагов: 2, пропущено: 0, scale в конце: 1024.0 (init 1024.0; снижение = были inf-шаги)"
+    },
+    {
+      "check": "6. адаптер сохранён",
+      "pass": true,
+      "note": "44.5 MiB"
+    },
+    {
+      "check": "7. адаптер загружен повторно",
+      "pass": true,
+      "note": "trainable-параметров: 8,798,208"
+    },
+    {
+      "check": "9. merged-SFT сохранена",
+      "pass": true,
+      "note": "942.3 MiB"
+    },
+    {
+      "check": "3. ref_model=None принят (PEFT-путь)",
+      "pass": true,
+      "note": ""
+    },
+    {
+      "check": "precompute_ref_log_probs=True отработал",
+      "pass": true,
+      "note": "колонки: ['ref_chosen_logps', 'ref_rejected_logps']"
+    },
+    {
+      "check": "4. reference-логиты (precomputed) конечны",
+      "pass": true,
+      "note": "[-33.644, -26.458, -30.517, -30.023]"
+    },
+    {
+      "check": "5. reference == merged-SFT (численно, diff<1e-3)",
+      "pass": true,
+      "note": "max|logits(disable_adapter) - logits(merged)| = 0.00e+00"
+    },
+    {
+      "check": "6. DPO: 2 шага, адаптер изменился, loss/градиенты конечны",
+      "pass": true,
+      "note": "changed=True, losses=[0.6931471824645996, 0.6598769426345825], grads_finite=True"
+    },
+    {
+      "check": "6b. шаги DPO применены (GradScaler не пропустил)",
+      "pass": true,
+      "note": "шагов: 2, пропущено: 0, scale в конце: 1024.0 (init 1024.0; снижение = были inf-шаги)"
+    }
+  ],
+  "sizes": {
+    "sft_adapter_mb": 44.5,
+    "sft_merged_mb": 942.3,
+    "dpo_adapter_mb": 44.5,
+    "dpo_smoke_kept_mb": 44.5
+  },
+  "vram_total_peak_gb": 2.272,
+  "wall_total_s": 28.1
+}

@@ -1,0 +1,75 @@
+device=cuda | HF_HOME=E:/ai_project/.hf_cache | seed=1234
+Loading weights:   0%|          | 0/290 [00:00<?, ?it/s]Loading weights:  16%|█▌        | 45/290 [00:00<00:00, 384.38it/s]Loading weights:  29%|██▉       | 84/290 [00:00<00:00, 343.70it/s]Loading weights:  41%|████      | 119/290 [00:00<00:00, 317.87it/s]Loading weights:  52%|█████▏    | 151/290 [00:00<00:00, 271.33it/s]Loading weights:  62%|██████▏   | 179/290 [00:00<00:00, 270.63it/s]Loading weights:  72%|███████▏  | 209/290 [00:00<00:00, 279.21it/s]Loading weights:  82%|████████▏ | 239/290 [00:00<00:00, 263.41it/s]Loading weights:  92%|█████████▏| 266/290 [00:00<00:00, 263.87it/s]Loading weights: 100%|██████████| 290/290 [00:01<00:00, 289.18it/s]
+instruct-модель загружена (fp16, из кэша)
+E:\ai_project\mini_llm_v2\post_training\.venv\Lib\site-packages\transformers\training_args.py:1541: FutureWarning: `gradient_checkpointing` is deprecated and will be removed in v6. Use `activation_checkpointing` instead.
+  warnings.warn(f"`{old}` is deprecated and will be removed in v6. Use `{new}` instead.", FutureWarning)
+E:\ai_project\mini_llm_v2\post_training\.venv\Lib\site-packages\transformers\training_args.py:1541: FutureWarning: `gradient_checkpointing_kwargs` is deprecated and will be removed in v6. Use `activation_checkpointing_kwargs` instead.
+  warnings.warn(f"`{old}` is deprecated and will be removed in v6. Use `{new}` instead.", FutureWarning)
+Tokenizing train dataset:   0%|          | 0/4 [00:00<?, ? examples/s]Tokenizing train dataset: 100%|██████████| 4/4 [00:00<00:00, 390.28 examples/s]
+Building labels for train dataset:   0%|          | 0/4 [00:00<?, ? examples/s]Building labels for train dataset: 100%|██████████| 4/4 [00:00<00:00, 909.43 examples/s]
+Truncating train dataset:   0%|          | 0/4 [00:00<?, ? examples/s]Truncating train dataset: 100%|██████████| 4/4 [00:00<00:00, 882.50 examples/s]
+Dropping fully masked examples from train dataset:   0%|          | 0/4 [00:00<?, ? examples/s]Dropping fully masked examples from train dataset: 100%|██████████| 4/4 [00:00<00:00, 1491.04 examples/s]
+[PASS] 4a. маскировка: пользователь/система → labels=-100 | в лоссе: 'Hello!<|im_end|>\n4.<|im_end|>\n'
+[PASS] 4b. стоп-токен <|im_end|> внутри лосса | иначе модель не учится останавливаться
+  0%|          | 0/2 [00:00<?, ?it/s] 50%|█████     | 1/2 [00:01<00:01,  1.63s/it]                                              50%|█████     | 1/2 [00:01<00:01,  1.63s/it]100%|██████████| 2/2 [00:02<00:00,  1.30s/it]                                             100%|██████████| 2/2 [00:02<00:00,  1.30s/it]                                             100%|██████████| 2/2 [00:02<00:00,  1.30s/it]100%|██████████| 2/2 [00:02<00:00,  1.35s/it]
+{'loss': '2.175', 'grad_norm': '37.12', 'learning_rate': '0.0001', 'entropy': '1.097', 'mean_token_accuracy': '0.4444', 'num_tokens': '77', 'epoch': '0.5'}
+{'loss': '1.089', 'grad_norm': '48.67', 'learning_rate': '5e-05', 'entropy': '0.5863', 'mean_token_accuracy': '0.75', 'num_tokens': '140', 'epoch': '1'}
+{'train_runtime': '2.71', 'train_samples_per_second': '1.476', 'train_steps_per_second': '0.738', 'train_loss': '1.632', 'epoch': '1'}
+[PASS] 5. 2 шага SFT: loss и градиенты конечны | losses=[2.174715518951416, 1.0893739461898804], grads_finite=True
+[PASS] 5b. обучаемые параметры изменились за 2 шага | изменено тензоров: 336
+[PASS] 5c. шаги SFT применены (GradScaler не пропустил) | шагов: 2, пропущено: 0, scale в конце: 1024.0 (init 1024.0; снижение = были inf-шаги)
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+[PASS] 6. адаптер сохранён | 44.5 MiB
+Loading weights:   0%|          | 0/290 [00:00<?, ?it/s]Loading weights:   8%|▊         | 23/290 [00:00<00:01, 221.15it/s]Loading weights:  18%|█▊        | 53/290 [00:00<00:00, 263.51it/s]Loading weights:  28%|██▊       | 80/290 [00:00<00:00, 258.76it/s]Loading weights:  39%|███▉      | 113/290 [00:00<00:00, 262.56it/s]Loading weights:  51%|█████     | 148/290 [00:00<00:00, 288.51it/s]Loading weights:  61%|██████    | 177/290 [00:00<00:00, 284.26it/s]Loading weights:  71%|███████   | 206/290 [00:00<00:00, 285.95it/s]Loading weights:  81%|████████  | 235/290 [00:00<00:00, 284.23it/s]Loading weights:  91%|█████████ | 264/290 [00:00<00:00, 279.83it/s]Loading weights: 100%|██████████| 290/290 [00:01<00:00, 287.54it/s]
+[PASS] 7. адаптер загружен повторно | trainable-параметров: 8,798,208
+Writing model shards:   0%|          | 0/1 [00:00<?, ?it/s]Writing model shards: 100%|██████████| 1/1 [00:01<00:00,  1.25s/it]Writing model shards: 100%|██████████| 1/1 [00:01<00:00,  1.25s/it]
+[PASS] 9. merged-SFT сохранена | 942.3 MiB
+Loading weights:   0%|          | 0/290 [00:00<?, ?it/s]Loading weights:   4%|▍         | 12/290 [00:00<00:03, 81.92it/s]Loading weights:   9%|▉         | 26/290 [00:00<00:02, 106.02it/s]Loading weights:  13%|█▎        | 37/290 [00:00<00:02, 87.28it/s] Loading weights:  16%|█▌        | 47/290 [00:00<00:03, 75.17it/s]Loading weights:  19%|█▉        | 55/290 [00:00<00:03, 69.85it/s]Loading weights: 100%|██████████| 290/290 [00:00<00:00, 357.81it/s]
+E:\ai_project\mini_llm_v2\post_training\.venv\Lib\site-packages\peft\mapping_func.py:154: UserWarning: The PEFT config's `base_model_name_or_path` was renamed from 'Qwen/Qwen2.5-0.5B-Instruct' to 'E:\ai_project\.tmp_smoke\pt_smoke_c0ifl_qj\sft_merged'. Please ensure that the correct base model is loaded when loading this checkpoint.
+  warnings.warn(
+Adding EOS to train dataset:   0%|          | 0/4 [00:00<?, ? examples/s]Adding EOS to train dataset: 100%|██████████| 4/4 [00:00<00:00, 1465.39 examples/s]
+Tokenizing train dataset:   0%|          | 0/4 [00:00<?, ? examples/s][RANK 0] The tokenized prompt is not a prefix of the tokenized prompt+completion, usually because the chat template renders the prompt alone differently or because tokens merge across the boundary. The completion starts where they diverge, and this end of the prompt is left out of the training sequence: '.'. The model is trained on a context that differs from the one it sees at inference. To avoid it, use a chat template that renders the prompt the same way in both cases, or end the prompt on a token boundary. This warning is shown once, but it likely applies to every example in the dataset.
+Tokenizing train dataset: 100%|██████████| 4/4 [00:00<00:00, 539.39 examples/s]
+Dropping fully truncated examples from train dataset:   0%|          | 0/4 [00:00<?, ? examples/s]Dropping fully truncated examples from train dataset: 100%|██████████| 4/4 [00:00<00:00, 1052.66 examples/s]
+Computing reference log probs for train dataset:   0%|          | 0/2 [00:00<?, ?it/s]Computing reference log probs for train dataset:  50%|█████     | 1/2 [00:00<00:00,  6.48it/s]Computing reference log probs for train dataset: 100%|██████████| 2/2 [00:00<00:00,  6.39it/s]Computing reference log probs for train dataset: 100%|██████████| 2/2 [00:00<00:00,  6.39it/s]
+Caching reference log probs for train dataset:   0%|          | 0/4 [00:00<?, ? examples/s]Caching reference log probs for train dataset: 100%|██████████| 4/4 [00:00<00:00, 211.85 examples/s]
+Flattening the indices:   0%|          | 0/4 [00:00<?, ? examples/s]Flattening the indices: 100%|██████████| 4/4 [00:00<00:00, 1099.71 examples/s]
+Flattening the indices:   0%|          | 0/4 [00:00<?, ? examples/s]Flattening the indices: 100%|██████████| 4/4 [00:00<00:00, 245.27 examples/s]
+[PASS] 3. ref_model=None принят (PEFT-путь)
+[PASS] precompute_ref_log_probs=True отработал | колонки: ['ref_chosen_logps', 'ref_rejected_logps']
+[PASS] 4. reference-логиты (precomputed) конечны | [-33.644, -26.458, -30.517, -30.023]
+[PASS] 5. reference == merged-SFT (численно, diff<1e-3) | max|logits(disable_adapter) - logits(merged)| = 0.00e+00
+  0%|          | 0/2 [00:00<?, ?it/s] 50%|█████     | 1/2 [00:01<00:01,  1.02s/it]                                              50%|█████     | 1/2 [00:01<00:01,  1.02s/it]100%|██████████| 2/2 [00:01<00:00,  1.01it/s]                                             100%|██████████| 2/2 [00:01<00:00,  1.01it/s]                                             100%|██████████| 2/2 [00:01<00:00,  1.01it/s]100%|██████████| 2/2 [00:01<00:00,  1.00it/s]
+{'loss': '0.6931', 'grad_norm': '10.65', 'learning_rate': '5e-05', 'entropy': '3.999', 'num_tokens': '40', 'logits/chosen': '-1.229', 'logits/rejected': '-0.9852', 'mean_token_accuracy': '0.2857', 'rewards/chosen': '0', 'rewards/rejected': '0', 'rewards/accuracies': '0', 'rewards/margins': '0', 'logps/chosen': '-28.24', 'logps/rejected': '-65.88', 'epoch': '0.5'}
+{'loss': '0.6599', 'grad_norm': '10.58', 'learning_rate': '2.5e-05', 'entropy': '3.62', 'num_tokens': '75', 'logits/chosen': '-1.352', 'logits/rejected': '-0.4792', 'mean_token_accuracy': '0.1429', 'rewards/chosen': '0.0245', 'rewards/rejected': '-0.04318', 'rewards/accuracies': '1', 'rewards/margins': '0.06769', 'logps/chosen': '-31.84', 'logps/rejected': '-74.22', 'epoch': '1'}
+{'train_runtime': '1.995', 'train_samples_per_second': '2.005', 'train_steps_per_second': '1.002', 'train_loss': '0.6765', 'epoch': '1'}
+[PASS] 6. DPO: 2 шага, адаптер изменился, loss/градиенты конечны | changed=True, losses=[0.6931471824645996, 0.6598769426345825], grads_finite=True
+[PASS] 6b. шаги DPO применены (GradScaler не пропустил) | шагов: 2, пропущено: 0, scale в конце: 1024.0 (init 1024.0; снижение = были inf-шаги)
+       max|policy - reference| после 2 шагов = 1.09e+00
+
+=== ЭТАПЫ ===
+{
+ "sft": {
+  "time_s": 14.9,
+  "vram_peak_gb": 2.068,
+  "adapter_mb": 44.5,
+  "merged_mb": 942.3,
+  "adapter_trainable_params": 8798208,
+  "optimizer_steps_applied": 2,
+  "scaler_init_scale": 1024.0,
+  "scaler_scale_end": 1024.0,
+  "grad_tensors_per_step": 336
+ },
+ "dpo": {
+  "time_s": 13.1,
+  "vram_peak_gb": 2.272,
+  "dpo_adapter_mb": 44.5,
+  "probe_delta_after_steps": 1.08984,
+  "ref_numeric_diff": 0.0,
+  "optimizer_steps_applied": 2,
+  "scaler_init_scale": 1024.0,
+  "scaler_scale_end": 1024.0,
+  "grad_tensors_per_step": 336
+ }
+}
+ИТОГО: 14/14 проверок PASS | VRAM пик 2.272 GiB | общее время 28.1 с

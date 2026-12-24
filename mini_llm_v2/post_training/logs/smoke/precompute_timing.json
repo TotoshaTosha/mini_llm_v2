@@ -1,0 +1,13 @@
+{
+  "n_pairs": 4,
+  "precompute_batches": 2,
+  "precompute_total_s": 0.7621,
+  "precompute_per_batch_ms": 381.06,
+  "dpo_trainer_init_s": 8.402,
+  "ref_forward_single_seq_ms": 103.78,
+  "ref_columns_present": [
+    "ref_chosen_logps",
+    "ref_rejected_logps"
+  ],
+  "note": "реальное время на smoke-масштабе; для полного DPO-датасета будет замерено при подготовке данных"
+}
