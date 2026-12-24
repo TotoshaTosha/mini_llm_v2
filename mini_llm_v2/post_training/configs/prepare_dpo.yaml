@@ -1,0 +1,8 @@
+# Параметры подготовки DPO-датасета (Intel/orca_dpo_pairs)
+dataset: Intel/orca_dpo_pairs
+seed: 1234
+n_pairs: 1500           # цель для первого полноценного эксперимента (план: 1-2k)
+val_frac: 0.07          # ~100 пар в validation (held-out preference-метрики)
+max_prompt_tokens: 256  # исключение примеров с более длинным промптом (см. политику в скрипте)
+max_completion_tokens: 224
+max_length: 512         # согласовано с DPOConfig.max_length=512

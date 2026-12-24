@@ -23,3 +23,9 @@ mini_llm_v2/post_training/checkpoints/base/*
 # temp
 /tmp/
 *.log
+
+# post-training: подготовленные датасеты, прогоны, eval-логи — на диске, вне git
+# (stats.json/метаданные в git НЕ добавляем намеренно: регенерируются скриптами с seed)
+mini_llm_v2/post_training/data/
+mini_llm_v2/post_training/runs/
+mini_llm_v2/post_training/logs/eval/

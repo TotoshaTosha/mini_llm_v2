@@ -1,0 +1,8 @@
+# Параметры подготовки SFT-датасета (ultrachat_200k)
+dataset: HuggingFaceH4/ultrachat_200k
+split: train_sft
+seed: 1234
+n_dialogs: 3000        # цель для первого полноценного эксперимента (план: 3-5k)
+val_frac: 0.05         # 5% в validation (>=50 диалогов)
+max_turns: 6           # пар user+assistant максимум (медиана выборки 6 сообщений = 3 пары)
+max_dialog_chars: 12000  # отсечка слишком длинных диалогов (сумма символов всех сообщений)

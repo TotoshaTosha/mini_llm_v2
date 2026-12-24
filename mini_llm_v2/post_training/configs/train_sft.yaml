@@ -1,0 +1,50 @@
+# Полноценное SFT (направление A, п. 4.4) — Qwen2.5-0.5B-Instruct + LoRA
+# Стартовая конфигурация (не неизменная истина): max_length=1024 — выбран по
+# фактическому распределению длин ultrachat (медиана 1047 ток., при 512
+# усечение keep_start оставляло бы ответ без стоп-токена у большинства примеров).
+run:
+  name: sft_full
+
+model:
+  base_model: Qwen/Qwen2.5-0.5B-Instruct
+  dtype: float16           # Turing: bf16 не поддерживается
+
+lora:
+  r: 16
+  lora_alpha: 32
+  lora_dropout: 0.05
+  target_modules: [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj]
+  task_type: CAUSAL_LM
+
+data:
+  train_file: post_training/data/sft/train.jsonl
+  val_file: post_training/data/sft/val.jsonl
+  assistant_only_loss: true
+  packing: false
+
+training:
+  output_dir: post_training/runs/sft_full
+  per_device_train_batch_size: 2
+  gradient_accumulation_steps: 8      # эффективный batch 16
+  max_steps: 500
+  learning_rate: 1.0e-4
+  warmup_steps: 20
+  lr_scheduler_type: cosine
+  weight_decay: 0.0
+  max_grad_norm: 1.0
+  fp16: true
+  max_length: 1024
+  logging_steps: 10
+  eval_strategy: steps
+  eval_steps: 100
+  per_device_eval_batch_size: 2
+  save_strategy: steps
+  save_steps: 250
+  save_total_limit: 2
+  seed: 1234
+  gradient_checkpointing: true
+  gradient_checkpointing_kwargs:
+    use_reentrant: false
+
+scaler:
+  init_scale: 1024.0    # см. posttrain_utils.py и SMOKE_TEST_REPORT.md п. 9.1

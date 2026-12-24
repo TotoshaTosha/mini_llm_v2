@@ -1,0 +1,46 @@
+# Полноценное DPO (направление A, п. 4.5) — merged-SFT + новый LoRA
+run:
+  name: dpo_full
+
+model:
+  merged_sft_path: post_training/checkpoints/sft_merged   # исходная точка (merge_sft.py)
+  dtype: float16
+
+lora:                       # НОВЫЙ адаптер поверх merged-SFT
+  r: 16
+  lora_alpha: 32
+  lora_dropout: 0.05
+  target_modules: [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj]
+  task_type: CAUSAL_LM
+
+data:
+  train_file: post_training/data/dpo/train.jsonl
+  val_file: post_training/data/dpo/val.jsonl
+
+training:
+  output_dir: post_training/runs/dpo_full
+  per_device_train_batch_size: 2
+  gradient_accumulation_steps: 8      # эффективный batch 16
+  max_steps: 300
+  learning_rate: 5.0e-5
+  warmup_steps: 10
+  lr_scheduler_type: cosine
+  beta: 0.1
+  loss_type: sigmoid
+  max_length: 512
+  precompute_ref_log_probs: true
+  fp16: true
+  logging_steps: 10
+  eval_strategy: steps
+  eval_steps: 100
+  per_device_eval_batch_size: 2
+  save_strategy: steps
+  save_steps: 150
+  save_total_limit: 2
+  seed: 1234
+  gradient_checkpointing: true
+  gradient_checkpointing_kwargs:
+    use_reentrant: false
+
+scaler:
+  init_scale: 1024.0    # перенос из smoke (SMOKE_TEST_REPORT.md п. 9.1)
