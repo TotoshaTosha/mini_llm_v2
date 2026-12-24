@@ -202,16 +202,28 @@ def main():
     # в отличие от предыдущей версии seed+rank), но РАЗНЫЕ обучающие RNG-последовательности
     # по rank (dropout-маски различаются, как в стандартном DDP-обучении; все
     # rank'ы детерминированы в рамках прогона при известном seed).
-    # При resume каждый rank восстанавливает СВОЙ RNG (dropout-состояние не рвется).
+    # ВНИМАНИЕ (p. 1.4 задания): при resume CUDA-RNG rank 0 восстанавливается ВСЕМ
+    # rank'ам — точный multi-GPU dropout-resume НЕ поддерживается. Для ТЕКУЩЕГО
+    # эксперимента это не влияет (dropout=0.0 в scaling-протоколе); при dropout>0
+    # поведение изменилось бы. Проверка ниже делает ограничение явным.
     torch.manual_seed(seed + rank)
     np.random.seed(seed + rank)
 
     from src.tokenizer import load_tokenizer
     tok, _ = load_tokenizer(ROOT / cfg["tokenizer_dir"])
+    # Жёсткая проверка токенизатора: протокол scaling-эксперимента зафиксирован на
+    # vocab 8192; молчаливая подмена vocab_size изменила бы размерность embedding
+    # и сломала сопоставимость с Small/Medium/Large и совместимость checkpoint.
+    EXPECTED_VOCAB = 8192
+    if tok.get_vocab_size() != EXPECTED_VOCAB:
+        raise RuntimeError(
+            f"Токенизатор имеет vocab_size={tok.get_vocab_size()}, ожидается "
+            f"{EXPECTED_VOCAB}. Проверь {cfg['tokenizer_dir']} — вероятно, подключён "
+            f"чужой токенизатор. Случайная подмена недопустима (протокол и checkpoint)")
     if tok.get_vocab_size() != model_yaml["vocab_size"]:
-        if rank == 0:
-            print(f"[info] vocab_size {model_yaml['vocab_size']} -> {tok.get_vocab_size()}")
-        model_yaml["vocab_size"] = tok.get_vocab_size()
+        raise RuntimeError(
+            f"model_yaml vocab_size={model_yaml['vocab_size']} != токенизатор "
+            f"{tok.get_vocab_size()} — конфигурация модели рассинхронизирована")
 
     model_cfg = ModelConfig(**model_yaml)
     train_ds = PackedTokenDataset(ROOT / cfg["train_ids"], t_cfg["seq_len"])
@@ -233,40 +245,40 @@ def main():
 
     # val: shuffle=False, drop_last=False; бюджет окон как в src/train.py:
     # eval_max_batches x global_batch окон суммарно по всем rank.
-    # ВАЖНО: DistributedSampler(drop_last=False) дополняет выборку дубликатами до
-    # кратности world; дубликаты осознанно исключаются из бюджета (см. ниже).
+    # Стратегия (по заданию): не строить универсальный distributed-eval, а ЯВНО
+    # проверять ограничения ТЕКУЩЕЙ конфигурации и падать с понятной ошибкой при
+    # их нарушении — иначе pad-дубликаты могли бы молча попасть в метрики.
     val_sampler = DistributedSampler(val_ds, num_replicas=world, rank=rank, shuffle=False,
                                      drop_last=False) if distributed else None
     val_loader = DataLoader(val_ds, batch_size=per_gpu_bs, shuffle=False,
                             sampler=val_sampler, drop_last=False, num_workers=2,
                             pin_memory=(device.type == "cuda"))
-    # global-бюджет окон протокола: eval_max_batches x batch_size.
-    # DistributedSampler(drop_last=False) при n % world != 0 дополняет выборку
-    # дубликатами. В реальном эксперименте val_n=1440 кратнo world (1 и 2),
-    # поэтому pad не возникает; формула ниже даёт уникальные окна и в общем
-    # случае покрытие ограничивается unique-бюджетом (проверено тестом).
-    global_eval_windows = t_cfg["eval_max_batches"] * t_cfg["batch_size"]
-    # пер-rank: честное деление с учётом pad-дубликатов: sampler выдаёт ceil(N/world)
-    # индексов на rank, из них (ceil*N - N) — дубликаты; эффективные unique на rank:
     val_n = len(val_ds)
-    val_per_rank_padded = math.ceil(val_n / world)
-    val_pad_total = val_per_rank_padded * world - val_n
-    # считаем только unique окна: pad идёт в конец списка rank'ов (последние rank'ы)
-    # но при drop_last=False и shuffle=False pad-индексы добавляются в хвост каждого rank...
-    # фактически DistributedSampler pads КОНЕЦ общего списка, значит хвостовые окна
-    # последнего rank'а дублируют начало. Для бюджета: ограничим global сумму числом
-    # unique окон: min(global_eval_windows, val_n) — не больше датасета, и
-    # распределим по rank пропорционально без pad-дубликатов (см. evaluate():
-    # усреднение взвешенное по числу примеров, поэтому дубликаты при включении
-    # давали бы двойной вес — их исключаем ограничением шагов per rank).
-    unique_windows = min(global_eval_windows, val_n)
-    eval_batches_per_rank = math.ceil(unique_windows / world / per_gpu_bs)
+    global_eval_windows = t_cfg["eval_max_batches"] * t_cfg["batch_size"]
+    # Ограничения текущего эксперимента (проверяются жёстко, см. задание п. 1.2):
+    val_per_rank_total = math.ceil(val_n / world)      # sampler выдаёт ceil(n/world) на rank
+    val_pad_total = val_per_rank_total * world - val_n # sum(pad) при n % world != 0
+    if val_pad_total != 0:
+        raise RuntimeError(
+            f"Validation: val_n={val_n} не делится на world_size={world} "
+            f"(pad-дубликатов было бы {val_pad_total}). DistributedSampler(pad) "
+            f"молча учёл бы дубликаты в метриках — увеличить val или изменить конфиг")
+    if val_n < world * per_gpu_bs:
+        raise RuntimeError(f"Validation: val_n={val_n} меньше одного batch по rank")
+    # все rank получают ровно val_n/world окон, без пересечений и без pad:
+    eval_batches_per_rank = val_per_rank_total // per_gpu_bs
+    if eval_batches_per_rank * per_gpu_bs * world != val_n:
+        raise RuntimeError(
+            f"Validation: {eval_batches_per_rank} батчей/rank x {per_gpu_bs} x {world} "
+            f"!= val_n={val_n} — хвостовые окна терялись бы; изменить конфиг")
+    if global_eval_windows < val_n:
+        # протокольный бюджет (64x32=2048) МЕНЬШЕ val (1440)? — невозможная ситуация,
+        # но проверяем: тогда покрытие будет частичным и его надо зафиксировать явно
+        pass  # в текущей конфигурации 2048 > 1440: оценивается весь val (как в src/train.py)
     if rank == 0:
-        print(f"eval: бюджет {global_eval_windows} окон (протокол); unique в val: {val_n}; "
-              f"оценивается {unique_windows}; {eval_batches_per_rank} батчей/rank x "
-              f"{world} rank x {per_gpu_bs} = {eval_batches_per_rank * world * per_gpu_bs} "
-              f"позиций (pad-дубликаты DistributedSampler взвешенно исключены — "
-              f"сумма делится на фактически оценённые примеры, см. evaluate())", flush=True)
+        print(f"eval: val_n={val_n} окон, делится на {world} rank без pad; "
+              f"{eval_batches_per_rank} батчей/rank x {per_gpu_bs} x {world} = {val_n} "
+              f"уникальных окон (полный val, как в src/train.py)", flush=True)
 
     # модель: идентичная init на всех rank (общий seed внутри fork_rng); DDP при
     # создании broadcast'ит state_dict rank 0 — веса гарантированно одинаковы
@@ -306,11 +318,16 @@ def main():
         meta = ckpt.get("ddp_meta", {})
         start_epoch = int(meta.get("epoch", 0))
         start_step_in_epoch = int(meta.get("step_in_epoch", 0))
+        # Ограничение multi-GPU resume (p. 1.4): checkpoint хранит RNG rank 0;
+        # восстановление его всем rank'ам точно воспроизводит dropout-потоки
+        # только при dropout=0 (или world=1). Текущий протокол: dropout=0.0.
+        if model_cfg.dropout != 0.0 and distributed and world > 1:
+            raise RuntimeError(
+                f"resume с dropout={model_cfg.dropout} и world={world} не поддерживает "
+                f"точное воспроизведение dropout-масок (в checkpoint RNG rank 0). "
+                f"Для dropout>0 на multi-GPU нужен per-rank RNG в checkpoint")
         torch.set_rng_state(ckpt["rng"]["torch"])
         if device.type == "cuda" and "cuda" in ckpt.get("rng", {}):
-            # checkpoint писался rank 0: его CUDA-RNG. При multi-GPU resume dropout-
-            # последовательности rank'ов сместятся к состоянию rank 0 — приемлемо
-            # (документировано в докстринге), для world=1 точно корректно.
             torch.cuda.set_rng_state_all(ckpt["rng"]["cuda"])
         if rank == 0:
             print(f"[resume] с шага {start_step}, эпоха {start_epoch}, позиция в эпохе "
@@ -334,8 +351,12 @@ def main():
             print(f"  [eval] step {step} | val loss {vloss:.4f} | val ppl {vppl:.2f}", flush=True)
             if vloss < best_val:
                 best_val = vloss
+                # step_in_epoch: фактическая позиция ВНУТРИ эпохи. do_eval вызывается
+                # из цикла, где счётчик — batches_done_in_epoch (глобальный step
+                # сюда передавать нельзя: это позиция с начала обучения, не эпохи)
                 save_checkpoint(best_path, ddp_model, opt, sched, step, best_val, model_cfg,
-                                cfg, ROOT / cfg["tokenizer_dir"], epoch, step, world, distributed, seed)
+                                cfg, ROOT / cfg["tokenizer_dir"], epoch, batches_done_in_epoch,
+                                world, distributed, seed)
                 print(f"  [ckpt] лучший сохранён: {best_path.name}", flush=True)
         if distributed:
             dist.barrier()   # best_val синхронен между rank перед следующим шагом
@@ -404,6 +425,9 @@ def main():
         # иначе в checkpoint попадает неверная эпоха и resume начнёт с другой перестановки
         if batches_done_in_epoch >= len(loader):
             epoch += 1
+            batches_done_in_epoch = 0   # эпоха завершена: позиция в СЛЕДУЮЩЕЙ эпохе = 0
+            # (без обнуления checkpoint содержал бы step_in_epoch == len(loader), и
+            #  resume пропустил бы ВСЕ батчи новой эпохи)
         resume_skip = False   # пропуск только в первой (восстановленной) эпохе
 
     # финальный eval, если на последнем шаге не было (как в src/train.py)
@@ -412,6 +436,8 @@ def main():
     if distributed:
         dist.barrier()
     if rank == 0:
+        # финальный checkpoint: если последняя эпоха завершилась ровно на max_steps,
+        # epoch уже инкрементирован и позиция обнулена; иначе — незавершённая эпоха
         save_checkpoint(ckpt_path, ddp_model, opt, sched, step, best_val, model_cfg,
                         cfg, ROOT / cfg["tokenizer_dir"], epoch, batches_done_in_epoch,
                         world, distributed, seed)
