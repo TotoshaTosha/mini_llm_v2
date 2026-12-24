@@ -1,0 +1,18 @@
+# Scaling-эксперимент: XLarge 60M (целевой подсчёт: 59,817,600 параметров)
+# Архитектурные принципы серии сохранены: RMSNorm, RoPE, GQA, SwiGLU, tied embeddings.
+# GQA: 10 % 2 == 0 (n_heads делится на n_kv_heads), head_dim = 640/10 = 64 (чётный — RoPE ok).
+# Отличие от Small/Medium/Large: ffn_mult = 2.9 (вместо 8/3 ≈ 2.667) — подобран расчётом,
+# чтобы подойти к лимиту 60M снизу (при 8/3 получается 56.87M, при 2.9 — 59.82M).
+# FFN hidden = ceil_to_64(int(2.9 * 640)) = 1856.
+# Условия эксперимента (токенизатор, корпус, сплит, контекст 256, batch 32,
+# 16,384,000 токенов, гиперпараметры, seed 1234) — идентичны Small/Medium/Large.
+vocab_size: 8192          # заменяется на фактический размер токенизатора при старте
+d_model: 640
+n_layers: 12
+n_heads: 10
+n_kv_heads: 2
+max_seq_len: 256
+ffn_mult: 2.9
+multiple_of: 64
+dropout: 0.0
+tie_embeddings: true
