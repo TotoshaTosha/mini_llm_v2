@@ -280,7 +280,8 @@ def main():
         torch.cuda.reset_peak_memory_stats()
 
     def do_eval(step):
-        nonlocal best_val
+        nonlocal best_val, eval_time_total, eval_count
+        t_ev = time.perf_counter()
         vloss, vppl = evaluate(model, val_loader, device, eval_batches_per_rank, distributed)
         if rank == 0:
             logger.log([step, "val", f"{vloss:.6f}", f"{vppl:.4f}",
@@ -294,12 +295,15 @@ def main():
                 print(f"  [ckpt] лучший сохранён: {best_path.name}", flush=True)
         if distributed:
             dist.barrier()   # best_val синхронен между rank перед следующим шагом
+        eval_time_total += time.perf_counter() - t_ev
+        eval_count += 1
         return vloss
 
     model.train()
     loss_sum, n = 0.0, 0
     step_times, last_t = [], time.perf_counter()
     grad_norm_last = None
+    eval_time_total, eval_count = 0.0, 0
     epoch = start_epoch
     step = start_step
     eval_done_at = start_step if start_step > 0 else None
@@ -371,6 +375,10 @@ def main():
             "sampler_seed": seed,
             "wall_s": round(dt, 1),
             "s_per_step": round(sum(step_times) / max(len(step_times), 1), 2),
+            "train_time_s": round(dt - eval_time_total, 1),
+            "eval_time_s": round(eval_time_total, 1),
+            "eval_count": eval_count,
+            "eval_s_per_call": round(eval_time_total / max(eval_count, 1), 1),
             "vram_peak_gb": round(vram, 3),
             "loss_finite": True, "grads_finite": True,
             "max_steps_config": t_cfg["max_steps"],
